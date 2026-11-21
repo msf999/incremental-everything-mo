@@ -21,7 +21,7 @@ import { registerEventListeners } from '../register/events';
 import { refreshTagSubtreeCSS } from '../lib/tag_subtree_css';
 import { registerPluginPowerups } from '../register/powerups';
 import { registerPluginSettings } from '../register/settings';
-import { registerWidgets } from '../register/widgets';
+import { registerIncRemCounterWidget, registerWidgets } from '../register/widgets';
 import { registerMenus } from '../register/menus';
 import { registerCommands } from '../register/commands';
 import { registerMediaBridgeCommands } from '../register/media_bridge_commands';
@@ -84,6 +84,15 @@ async function onActivate(plugin: ReactRNPlugin) {
   // FORK (Deviation 13): install the registration gates BEFORE any register*
   // call below, so denied commands/widgets/menus/CSS are dropped centrally.
   installForkGates(plugin);
+
+  // FORK (2026-11-22, owner request): the chip under a document's title, before everything else.
+  // RemNote draws the widgets under a title in the order they were registered, across plugins, so
+  // registering it first keeps it above other plugins' widgets there (Remzot's on-page menu). Not
+  // awaited: the registration is sent at once and the powerups follow; the chip's frame fills in
+  // as the plugin's data arrives (see register/widgets.ts).
+  registerIncRemCounterWidget(plugin).catch((error) =>
+    console.error('INC REM COUNTER: could not register the widget', error)
+  );
 
   // Records the background startup work as it settles, for the hub's ▶ pulse.
   const startup = new StartupTaskBoard(plugin);

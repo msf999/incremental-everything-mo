@@ -148,7 +148,7 @@ import {
 } from './queue_display_powerups';
 import { getPerformanceMode } from '../lib/utils';
 import { handleReviewInEditorRem } from '../lib/review_actions';
-import { remTitleEndsWithOpenLinkTag, extractExternalHttpUrlsFromRem } from '../lib/open_editor_link_tag';
+import { remTitleEndsWithOpenLinkTag, extractExternalHttpUrlsFromRem, remDocumentUrl } from '../lib/open_editor_link_tag';
 import { determineIncRemType } from '../lib/incRemHelpers';
 import { resolveQueueCommandTarget } from '../lib/queue_target';
 import { getQueueVisibleCard } from '../lib/queue_visible_card';
@@ -209,7 +209,7 @@ import {
   priorityBandsEnabled, // FORK (2026-10-11)
 } from '../lib/priority_bands';
 import { CARD_PRIORITY_CODE } from '../lib/card_priority/types';
-import { batchPriorityTargetRemIdsKey, titleCaseAcronymsId } from '../lib/consts';
+import { batchPriorityTargetRemIdsKey, titleCaseAcronymsId, remnoteEnvironmentId } from '../lib/consts';
 import { requestAnotherIncRem } from '../lib/queue_swap'; // FORK (Deviation 16)
 import { describeTogglePlan, resolveTogglePlan } from '../lib/toggle_incremental'; // FORK (2026-10-10)
 import type { QueueCommandTarget } from '../lib/queue_target'; // FORK (2026-10-10)
@@ -3984,11 +3984,10 @@ export async function registerCommands(plugin: ReactRNPlugin) {
 
   // Open Incremental Editor command (Ctrl+G)
   // Same as Open Editor answer button: open external URLs, optionally open the Rem document, advance queue.
-  plugin.app.registerCommand({
-    id: 'open-incremental-editor',
-    name: 'Open Incremental Editor',
-    keyboardShortcut: 'ctrl+g',
-    action: async () => runQueueActionOnce(async () => {
+  // FORK (2026-11-21, owner request): and Ctrl+Shift+G, Open's new-tab part — the same, except
+  // that the Rem opens in a new browser tab, before the review, and the queue goes on in this
+  // one. Both commands run this body.
+  const openQueueItem = async (inNewTab: boolean) => {
       const url = await plugin.window.getURL();
 
       if (!url || !url.includes('/flashcards')) {
@@ -4040,6 +4039,12 @@ export async function registerCommands(plugin: ReactRNPlugin) {
       }
 
       const skipRemDocument = titleEndsWithOpenLinkTag && uniqueUrls.length > 0;
+      // FORK (2026-11-21): the new tab first, as the button opens it. Not made to depend on
+      // window.open's answer: in RemNote's desktop app it may hand the address to the system
+      // browser and return null — the (OpenLink) tabs above do not depend on it either.
+      if (inNewTab && !skipRemDocument) {
+        window.open(remDocumentUrl(rem._id, await getIESetting(plugin, remnoteEnvironmentId)), '_blank');
+      }
       const remType = await plugin.storage.getSession<string | null>(currentIncrementalRemTypeKey);
       // FORK (2026-08-14, bug-hunt #23): gated like the Open Editor button's capturePdfPageHistoryIfNeeded — without it the keyboard paths kept writing pdfState on every advance despite the reader being disabled.
       if (FORK_FEATURES.pdfReader && remType === 'pdf' && !alreadyReviewed) {
@@ -4060,7 +4065,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
         await handleNextRepetitionClick(plugin, incRemInfo);
       }
 
-      if (!skipRemDocument) {
+      if (!skipRemDocument && !inNewTab) {
         // FORK (2026-08-14, bug-hunt #36): the button's openEditorAction wraps this
         // and toasts on failure; the command did not, so a throw here rejected the
         // action AFTER the review had been recorded and the card removed — silent
@@ -4081,7 +4086,22 @@ export async function registerCommands(plugin: ReactRNPlugin) {
       // reach the item just left (waitForNextQueueItem); after opening a document this returns
       // at once.
       await waitForNextQueueItem(remId);
-    }),
+  };
+
+  plugin.app.registerCommand({
+    id: 'open-incremental-editor',
+    name: 'Open Incremental Editor',
+    keyboardShortcut: 'ctrl+g',
+    action: async () => runQueueActionOnce(() => openQueueItem(false)),
+  });
+
+  plugin.app.registerCommand({
+    id: 'open-incremental-editor-new-tab',
+    name: 'Open Editor in a New Tab',
+    description:
+      'Records the review of the Incremental Rem on screen, moves the queue on and opens the Rem in a new browser tab, so the queue stays in this one — its link(s) instead when the title ends with "(OpenLink)". Ctrl+G opens it here.',
+    keyboardShortcut: 'ctrl+shift+g',
+    action: async () => runQueueActionOnce(() => openQueueItem(true)),
   });
 
   // ─── Copy Rem ID ─────────────────────────────────────────────────────────

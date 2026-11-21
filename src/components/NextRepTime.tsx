@@ -5,6 +5,8 @@ import React from 'react';
 import { getNextSpacingDateForRem } from '../lib/scheduler';
 import { IncrementalRem } from '../lib/incremental_rem';
 import { parseRotation, nextRotationDate } from '../lib/rotation'; // FORK (2026-11-14)
+import { rotationWeekendId } from '../lib/consts'; // FORK (2026-11-21)
+import { useIESetting } from '../lib/settings'; // FORK (2026-11-21)
 import { describeScheduler, ResolvedScheduler } from '../lib/scheduler_core';
 dayjs.extend(duration);
 
@@ -44,6 +46,8 @@ export function NextRepTime(props: NextRepTimeProps): React.ReactElement {
   const [nextTime, setNextTime] = React.useState<number>();
   const [scheduler, setScheduler] = React.useState<ResolvedScheduler>();
   const plugin = usePlugin();
+  // FORK (2026-11-21): which days a Rotation's "weekends" are (the setting Weekend Days).
+  const weekend = useIESetting(rotationWeekendId);
 
   React.useEffect(() => {
     // FORK (bb758b8 sync): the widget is not remounted per card. Clear the scheduler
@@ -54,7 +58,7 @@ export function NextRepTime(props: NextRepTimeProps): React.ReactElement {
       setScheduler(undefined);
       // FORK: a Rotation overrides the scheduler — the same call the review writer makes
       // (updateReviewRemData), so the label and the saved date cannot disagree.
-      const rotated = nextRotationDate(parseRotation(props.rem.rotation), Date.now(), props.rem.nextRepDate);
+      const rotated = nextRotationDate(parseRotation(props.rem.rotation, { weekend }), Date.now(), props.rem.nextRepDate);
       if (rotated) {
         setNextTime(rotated.date);
         return;
@@ -72,7 +76,7 @@ export function NextRepTime(props: NextRepTimeProps): React.ReactElement {
     return () => {
       cancelled = true;
     };
-  }, [props.rem.remId, props.rem.rotation, props.rem.nextRepDate]);
+  }, [props.rem.remId, props.rem.rotation, props.rem.nextRepDate, weekend]);
 
   const duration = dayjs.duration(dayjs(nextTime).diff(dayjs()));
   const longVersion = durationToHumanReadable(duration);

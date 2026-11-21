@@ -119,7 +119,8 @@ describe('parseRotation — days of the week', () => {
     for (const t of ['weekdays', 'weekday', 'every weekday', 'mon-fri', 'monday to friday', 'working days', 'business days', 'work days']) {
       assert.equal(says(t), 'weekdays', t);
     }
-    for (const t of ['weekends', 'weekend', 'every weekend', 'sat & sun', 'saturday and sunday']) {
+    // A weekend is both days unless the text says "once" (owner, 2026-11-21).
+    for (const t of ['weekends', 'weekend', 'every weekend', 'on weekends', 'every weekend day', 'weekly on weekends', 'sat & sun', 'saturday and sunday']) {
       assert.equal(says(t), 'weekends', t);
     }
     assert.equal(says('mon to sun'), 'every day');
@@ -431,5 +432,182 @@ describe('review of 2026-11-15', () => {
       if (before === undefined) delete process.env.TZ;
       else process.env.TZ = before;
     }
+  });
+});
+
+describe('the setting Weekend Days (2026-11-21)', () => {
+  const friSat = { weekend: 'friday-saturday' as const };
+  const landsFS = (text: string, now: number, due?: number) => {
+    const next = nextRotationDate(parseRotation(text, friSat), now, due);
+    return next ? ymd(next.date) : null;
+  };
+  const saysFS = (text: string) => describeRotation(parseRotation(text, friSat), friSat);
+
+  it('reads Saturday and Sunday as the weekend unless told otherwise', () => {
+    assert.deepEqual(parseRotation('weekends'), { kind: 'weekly', everyWeeks: 1, weekdays: [6, 0] });
+    assert.deepEqual(parseRotation('weekends', { weekend: 'saturday-sunday' }), parseRotation('weekends'));
+    assert.deepEqual(parseRotation('weekdays', { weekend: 'nonsense' }), parseRotation('weekdays'));
+    assert.deepEqual(parseRotation('weekdays', { weekend: null }), parseRotation('weekdays'));
+  });
+
+  it('reads Friday and Saturday as the weekend, and Sunday to Thursday as the weekdays', () => {
+    assert.deepEqual(parseRotation('weekends', friSat), { kind: 'weekly', everyWeeks: 1, weekdays: [5, 6] });
+    assert.deepEqual(parseRotation('weekdays', friSat), { kind: 'weekly', everyWeeks: 1, weekdays: [1, 2, 3, 4, 0] });
+    for (const t of ['weekdays', 'working days', 'every weekday', 'sun to thu']) assert.equal(saysFS(t), 'weekdays', t);
+    for (const t of ['weekends', 'weekend', 'every weekend', 'fri & sat']) assert.equal(saysFS(t), 'weekends', t);
+    // Named days are what they say: a set is called weekdays or weekends only when it is the setting's.
+    assert.equal(saysFS('mon-fri'), 'every Mon, Tue, Wed, Thu, Fri');
+    assert.equal(saysFS('sat & sun'), 'every Sat, Sun');
+    assert.equal(saysFS('last weekday of the month'), 'last weekday of the month');
+    assert.equal(saysFS('first weekend day of the month'), '1st weekend day of the month');
+  });
+
+  it('lands on the days of that weekend', () => {
+    // 2026: 12 Nov is a Thursday, 13 a Friday, 14 a Saturday, 15 a Sunday.
+    assert.equal(landsFS('weekdays', at(2026, 11, 12)), '2026-11-15'); // Thu -> Sun
+    assert.equal(landsFS('weekdays', at(2026, 11, 13)), '2026-11-15'); // Fri -> Sun
+    assert.equal(landsFS('weekends', SAT_14_NOV), '2026-11-20'); // Sat -> Fri
+    assert.equal(landsFS('weekends', at(2026, 11, 15)), '2026-11-20'); // Sun -> Fri
+    assert.equal(landsFS('last weekday of the month', SAT_14_NOV), '2026-11-30'); // a Monday: a weekday either way
+    assert.equal(landsFS('last weekday of the month', at(2027, 1, 1)), '2027-01-31'); // a Sunday: a weekday here
+  });
+});
+
+describe('weekdays counted, and once per period (2026-11-21, the owner\'s phrases)', () => {
+  // 2026: Wed 18 Nov, Fri 20 Nov, Sat 21 Nov, Sun 22 Nov.
+  const WED_18 = at(2026, 11, 18);
+  const FRI_20 = at(2026, 11, 20);
+  const SAT_21 = at(2026, 11, 21);
+  const SUN_22 = at(2026, 11, 22);
+
+  it('counts weekdays: "every 4 weekdays", "every 2 weekdays"', () => {
+    assert.equal(says('Every 4 weekdays'), 'every 4 weekdays');
+    assert.equal(says('every 4 working days'), 'every 4 weekdays');
+    assert.equal(says('4 weekdays'), 'every 4 weekdays');
+    assert.equal(says('every other weekday'), 'every 2 weekdays');
+    assert.equal(says('every 1 weekday'), 'every weekday');
+    assert.equal(lands('Every 4 weekdays', WED_18), '2026-11-24'); // Thu, Fri, Mon, Tue
+    assert.equal(lands('Every 4 weekdays', FRI_20), '2026-11-26'); // Mon … Thu
+    assert.equal(lands('Every 2 weekdays', WED_18), '2026-11-20');
+    assert.equal(lands('Every 2 weekdays', FRI_20), '2026-11-24');
+    assert.equal(lands('Every 2 weekdays', SAT_21), '2026-11-24');
+    for (const t of ['every 0 weekdays', 'every 2.5 weekdays', 'every 3 weeks and 2 weekdays', 'once every 2 weekdays']) {
+      assert.equal(kind(t), 'invalid', t);
+    }
+  });
+
+  it('reads "once a week on weekdays" as a week on, then the next weekday', () => {
+    assert.equal(says('Once a week on weekdays'), 'once a week, on a weekday');
+    assert.equal(lands('Once a week on weekdays', WED_18), '2026-11-25');
+    assert.equal(lands('Once a week on weekdays', FRI_20), '2026-11-27');
+    assert.equal(lands('Once a week on weekdays', SAT_21), '2026-11-30'); // Sat 28 -> Mon 30
+    assert.equal(says('once a fortnight on weekdays'), 'once a fortnight, on a weekday');
+    assert.equal(says('once a month on weekends'), 'once a month, on a weekend day');
+    assert.equal(lands('once a month on weekends', SAT_21), '2026-12-26'); // Mon 21 Dec -> Sat 26
+  });
+
+  it('reads a weekend as both days unless "once" is written', () => {
+    for (const t of ['Every weekend', 'weekends', 'every week on the weekend']) {
+      assert.equal(says(t), 'weekends', t);
+      assert.equal(lands(t, WED_18), '2026-11-21', t);
+      assert.equal(lands(t, SAT_21), '2026-11-22', t); // the Sunday of the same weekend
+      assert.equal(lands(t, SUN_22), '2026-11-28', t);
+    }
+    for (const t of ['Once a week on weekends', 'once on a weekend', 'once a weekend']) {
+      assert.equal(says(t), 'once a weekend', t);
+      assert.equal(lands(t, WED_18), '2026-11-21', t);
+      assert.equal(lands(t, SAT_21), '2026-11-28', t);
+      assert.equal(lands(t, SUN_22), '2026-11-28', t);
+    }
+  });
+
+  it('reads "every fortnight on the weekend" as both days of every other weekend, "once" as one', () => {
+    for (const t of ['Every fortnight on weekend', 'every 2 weeks on weekends', 'every other weekend', 'every 2 weekends']) {
+      assert.equal(says(t), 'every 2 weeks on weekends', t);
+      assert.equal(lands(t, SAT_21, SAT_21), '2026-11-22', t); // its Sunday
+      assert.equal(lands(t, SUN_22, SAT_21), '2026-12-05', t); // then the weekend two weeks on
+    }
+    for (const t of ['once a fortnight on weekends', 'once every other weekend', 'once every 2 weekends']) {
+      assert.equal(says(t), 'once every other weekend', t);
+      assert.equal(lands(t, SAT_21, SAT_21), '2026-12-05', t);
+    }
+    assert.equal(says('every 3 weekends'), 'every 3 weeks on weekends');
+    assert.equal(says('once every 3 weekends'), 'once every 3 weekends');
+  });
+
+  it('leaves the other phrases as they were', () => {
+    assert.equal(says('Every weekday'), 'weekdays');
+    assert.equal(lands('Every weekday', FRI_20), '2026-11-23');
+    assert.equal(says('Every 2 weeks on Saturday'), 'every 2 weeks on Sat');
+    assert.equal(lands('Every 2 weeks on Saturday', SAT_21, SAT_21), '2026-12-05');
+    assert.equal(says('once a week'), 'every week');
+    assert.equal(says('once a week on monday'), 'every Mon');
+    assert.equal(says('every 2 weeks on weekdays'), 'every 2 weeks on weekdays');
+    assert.equal(lands('weekends', SAT_21), '2026-11-22'); // both days
+  });
+
+  it('follows the setting Weekend Days', () => {
+    const friSat = { weekend: 'friday-saturday' as const };
+    const landsFS = (text: string, now: number, due?: number) => {
+      const next = nextRotationDate(parseRotation(text, friSat), now, due);
+      return next ? ymd(next.date) : null;
+    };
+    assert.equal(landsFS('every 4 weekdays', FRI_20), '2026-11-25'); // Sun, Mon, Tue, Wed
+    assert.equal(landsFS('once a weekend', WED_18), '2026-11-20'); // a Friday
+    assert.equal(landsFS('once a weekend', SAT_21), '2026-11-27');
+    assert.equal(landsFS('every weekend', FRI_20), '2026-11-21'); // both days: Saturday too
+    assert.equal(landsFS('once a week on weekdays', FRI_20), '2026-11-29'); // Fri 27, Sat 28 -> Sun 29
+  });
+});
+
+describe('"once" is never dropped (2026-11-21, the owner\'s "Weekdays once")', () => {
+  const SAT_21 = at(2026, 11, 21);
+
+  it('does not understand several days a week, month or year with nothing to make them one', () => {
+    for (const t of [
+      'Weekdays once',
+      'once on weekdays',
+      'once weekdays',
+      'every weekday once',
+      'once on mon and fri',
+      'once on weekdays and weekends',
+      'once every other mon, fri',
+      'once a month on the 1st and 15th',
+      'once a month on the first and third monday',
+      'once a month on the first monday and friday',
+      'once a year on 3 march and 4 april',
+    ]) {
+      assert.equal(kind(t), 'invalid', t);
+    }
+  });
+
+  it('reads a length and days of the week as the length, then the first of those days', () => {
+    assert.equal(says('once a week on mon, wed, fri'), 'once a week, on Mon, Wed or Fri');
+    assert.equal(lands('once a week on mon, wed, fri', SAT_21), '2026-11-30'); // Sat 28 -> Mon 30
+    assert.equal(says('once a fortnight on tue or thu'), 'once a fortnight, on Tue or Thu');
+    assert.equal(lands('once a fortnight on tue or thu', SAT_21), '2026-12-08'); // Sat 5 Dec -> Tue 8
+    assert.equal(says('once every 2 weeks on mon, wed'), 'once a fortnight, on Mon or Wed');
+    assert.equal(says('once a month on monday'), 'once a month, on Mon');
+    assert.equal(lands('once a month on monday', SAT_21), '2026-12-21'); // Mon 21 Dec
+    assert.equal(says('once a day on weekdays'), 'once a day, on a weekday');
+    assert.equal(lands('once a day on weekdays', SAT_21), '2026-11-23');
+  });
+
+  it('reads "once a day" as every day', () => {
+    for (const t of ['once a day', 'once per day']) {
+      assert.deepEqual(parseRotation(t), { kind: 'interval', days: 1, label: 'every day' }, t);
+    }
+  });
+
+  it('keeps every "once" that already names one day in each period', () => {
+    assert.equal(says('once on monday'), 'every Mon');
+    assert.equal(says('once a week on monday'), 'every Mon');
+    assert.equal(says('once a fortnight on monday'), 'every 2 weeks on Mon');
+    assert.equal(says('once a month on the 1st'), '1st of the month');
+    assert.equal(says('once a month on the first weekday'), '1st weekday of the month');
+    assert.equal(says('once a year'), 'every year');
+    assert.equal(says('once a week on weekdays'), 'once a week, on a weekday');
+    assert.equal(says('once on a weekend'), 'once a weekend');
+    assert.equal(says('weekends once'), 'once a weekend');
   });
 });

@@ -11,7 +11,8 @@
 import React from 'react';
 import dayjs from 'dayjs';
 import { useTrackerPlugin, WidgetLocation } from '@remnote/plugin-sdk';
-import { allIncrementalRemSlimKey, currentDocumentIdKey, currentIncRemKey, powerupCode } from '../lib/consts';
+import { allIncrementalRemSlimKey, currentDocumentIdKey, currentIncRemKey, powerupCode, rotationWeekendId } from '../lib/consts';
+import { useIESetting } from '../lib/settings'; // FORK (2026-11-21)
 import { getIncrementalRemFromRem, IncrementalRem } from '../lib/incremental_rem';
 import type { SlimIncRem } from '../lib/incremental_rem/cache';
 import { repCountsForScheduling } from '../lib/incremental_rem/types';
@@ -39,18 +40,41 @@ function inDaysText(ms: number): string {
   return `in ${Math.round((days / 365.25) * 10) / 10} years`;
 }
 
-function Fact(props: { title?: string; color?: string; children: React.ReactNode }) {
+/**
+ * One fact of the chip. `dot`: the separator before it, in the same piece, so that a line never
+ * ends on a dot when the chip wraps. `wrap`: the fact itself may wrap — for the Rotation, whose
+ * text can be any length (2026-11-21: a long Rotation that was not understood ran under the
+ * chip's 📊 and View All buttons and out of the chip).
+ */
+function Fact(props: { title?: string; color?: string; dot?: boolean; wrap?: boolean; children: React.ReactNode }) {
   return (
-    <span title={props.title} style={{ whiteSpace: 'nowrap', color: props.color }}>
+    <span
+      title={props.title}
+      style={{
+        whiteSpace: props.wrap ? 'normal' : 'nowrap',
+        overflowWrap: props.wrap ? 'anywhere' : undefined,
+        minWidth: 0,
+        color: props.color,
+      }}
+    >
+      {props.dot ? <Dot /> : null}
       {props.children}
     </span>
   );
 }
 
-const Dot = () => <span style={{ opacity: 0.5 }}>·</span>;
+const Dot = () => (
+  <span style={{ opacity: 0.5, marginRight: 8, color: 'var(--rn-clr-content-tertiary)', fontWeight: 'normal' }}>·</span>
+);
+
+/** The Rotation as quoted in the chip: the whole of it is right above, in the property, and in the tooltip. */
+const MAX_QUOTED = 40;
+const shortened = (text: string): string => (text.length > MAX_QUOTED ? `${text.slice(0, MAX_QUOTED - 1).trimEnd()}…` : text);
 
 export function IncRemFacts() {
   const colorScale = usePriorityColorScale();
+  // FORK (2026-11-21): which days a Rotation's "weekends" are (the setting Weekend Days).
+  const weekend = useIESetting(rotationWeekendId);
   const facts = useTrackerPlugin(async (rp) => {
     try {
       // Read for the same reason the counter reads it: the widget is told about a new document
@@ -59,13 +83,17 @@ export function IncRemFacts() {
       // too: when it changes, the document under this chip may have changed with it.
       await rp.storage.getSession(currentDocumentIdKey);
       await rp.storage.getSession(currentIncRemKey);
+      // FORK (2026-11-22): read before the checks below, so that this re-runs whenever the index
+      // writes the cache. The chip is registered before the plugin's powerups (widgets/index.tsx),
+      // so on a start with this frame already up `hasPowerup` can be asked before the Incremental
+      // powerup is registered, and fail; the cache is written only after it is.
+      const all = (await rp.storage.getSession<SlimIncRem[]>(allIncrementalRemSlimKey)) || [];
       const ctx = await rp.widget.getWidgetContext<WidgetLocation.DocumentBelowTitle>();
       if (!ctx?.documentId) return null;
       const rem = await rp.rem.findOne(ctx.documentId);
       if (!rem || !(await rem.hasPowerup(powerupCode))) return null;
       const incRem: IncrementalRem | null = await getIncrementalRemFromRem(rp as any, rem);
       if (!incRem) return null;
-      const all = (await rp.storage.getSession<SlimIncRem[]>(allIncrementalRemSlimKey)) || [];
       return { incRem, rank: calculateRelativePercentile(all, incRem.remId) };
     } catch (error) {
       console.error('INC REM FACTS: could not read the document', error);
@@ -88,8 +116,8 @@ export function IncRemFacts() {
       (rank != null ? ` — ${rank}% of the Incremental Rems are at least as important.` : '.');
 
   // --- rotation ---------------------------------------------------------------
-  const rule = parseRotation(incRem.rotation);
-  const rotationWords = describeRotation(rule);
+  const rule = parseRotation(incRem.rotation, { weekend });
+  const rotationWords = describeRotation(rule, { weekend });
   const afterReview = nextRotationDate(rule, now, incRem.nextRepDate);
 
   // --- next date ----------------------------------------------------------------
@@ -119,39 +147,38 @@ export function IncRemFacts() {
       </span>
 
       {rule.kind === 'invalid' ? (
-        <>
-          <Dot />
-          <Fact color={ERROR_COLOR} title={`${ROTATION_HELP} Until it is fixed, the normal schedule is used.`}>
-            <strong>⚠ Rotation “{rule.text}” not understood</strong>
-          </Fact>
-        </>
+        <Fact
+          dot
+          wrap
+          color={ERROR_COLOR}
+          title={`${ROTATION_HELP} (written: “${rule.text}”) Until it is fixed, the normal schedule is used.`}
+        >
+          <strong>⚠ Rotation “{shortened(rule.text)}” not understood</strong>
+        </Fact>
       ) : rotationWords ? (
-        <>
-          <Dot />
-          <Fact
-            title={
-              `Rotation “${incRem.rotation}” — every review schedules the next one by this rule` +
-              (afterReview ? `. Reviewed today, this Rem would come back on ${dayText(afterReview.date)}.` : '.')
-            }
-          >
-            🔁 {rotationWords}
-          </Fact>
-        </>
+        <Fact
+          dot
+          wrap
+          title={
+            `Rotation “${incRem.rotation}” — every review schedules the next one by this rule` +
+            (afterReview ? `. Reviewed today, this Rem would come back on ${dayText(afterReview.date)}.` : '.')
+          }
+        >
+          🔁 {rotationWords}
+        </Fact>
       ) : null}
 
-      <Dot />
       {isDue ? (
-        <Fact color={DUE_COLOR} title={`Due since ${dayText(incRem.nextRepDate)}`}>
+        <Fact dot color={DUE_COLOR} title={`Due since ${dayText(incRem.nextRepDate)}`}>
           due now
         </Fact>
       ) : (
-        <Fact title="When this Rem is next due in the queue">
+        <Fact dot title="When this Rem is next due in the queue">
           next {dayText(incRem.nextRepDate)} ({inDaysText(incRem.nextRepDate)})
         </Fact>
       )}
 
-      <Dot />
-      <Fact title="Reviews recorded for this Rem, and the time spent on them">
+      <Fact dot title="Reviews recorded for this Rem, and the time spent on them">
         {reps.length} {reps.length === 1 ? 'rep' : 'reps'}
         {minutes > 0 ? `, ${minutes} min` : ''}
       </Fact>

@@ -54,6 +54,11 @@ export const schedulerSlotCode = 'scheduler';
 export const originalIncrementalDateSlotCode = 'originalIncDate';
 export const firstAddedSlotCode = 'firstAdded';
 export const rotationSlotCode = 'rotation';
+// FORK (2026-11-21, owner request: "Add setting to choose what makes weekdays and weekends"):
+// which two days a Rotation's "weekends" are — and so which five its "weekdays" are
+// (lib/rotation.ts). Saturday and Sunday by default.
+export const rotationWeekendId = 'rotation-weekend';
+export type RotationWeekend = 'saturday-sunday' | 'friday-saturday';
 
 // PDF reading state (page, page range, page history, active PDF) as serialized
 // JSON, replacing four per-(Rem, PDF) synced-key families. Registered on BOTH

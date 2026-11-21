@@ -85,12 +85,11 @@ function IncRemPreview() {
         }}
       >
         <div style={{ flex: 1, minWidth: 0 }}>{rem ? <QueueBreadcrumb rem={rem} plugin={plugin} /> : null}</div>
-        <span style={{ fontSize: 11, whiteSpace: 'nowrap', color: 'var(--rn-clr-content-tertiary)' }}>
-          Edit here · Esc or Ctrl+P closes
-        </span>
+        {/* FORK (2026-11-21, owner request): no "Edit here · Esc or Ctrl+P closes" line in the
+            header any more — the keys are in the ✕'s tooltip. */}
         <button
           onClick={() => plugin.widget.closePopup()}
-          title="Close (Esc)"
+          title="Close (Esc or Ctrl+P)"
           style={{
             border: 'none',
             background: 'transparent',

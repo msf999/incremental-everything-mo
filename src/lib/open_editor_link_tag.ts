@@ -163,3 +163,25 @@ export async function remTitleEndsWithOpenLinkTag(plugin: RNPlugin, rem: PluginR
 
   return front.matches || (back?.matches ?? false);
 }
+
+/**
+ * FORK (2026-11-21, owner request): the address of a Rem as a RemNote page, for opening it in
+ * a new browser tab — the new-tab part of the queue's Open and Ctrl+Shift+G. The plugin's
+ * toolkit has no call that opens a Rem in a new RemNote tab, so a browser tab on RemNote's
+ * site is the only way; upstream's New Tab uses the same address (`openRemInBrowserTab`,
+ * lib/remHelpers.ts). The site is the one RemNote runs on when the frame can see it
+ * (`location.ancestorOrigins`, Chrome and Safari), else upstream's hidden RemNote Environment
+ * setting (www unless set to beta).
+ */
+export function remDocumentUrl(remId: string, environment?: string | null): string {
+  let origin: string | undefined;
+  try {
+    const ancestors = window.location.ancestorOrigins;
+    const top = ancestors && ancestors.length > 0 ? ancestors[ancestors.length - 1] : undefined;
+    if (top && /^https:\/\/([a-z0-9-]+\.)*remnote\.com$/i.test(top)) origin = top;
+  } catch {
+    // not available here — the setting decides
+  }
+  if (!origin) origin = environment === 'beta' ? 'https://beta.remnote.com' : 'https://www.remnote.com';
+  return `${origin}/document/${remId}`;
+}

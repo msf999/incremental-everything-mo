@@ -22,32 +22,52 @@ import { isPhone, keepBorderVariableUndefinedOffPhone } from '../lib/phone'; // 
 // stylesheets win wherever they load, so desktop is unchanged — but for the one variable
 // RemNote does not define, which `keepBorderVariableUndefinedOffPhone()` below takes care of.
 import '../rn_theme_vars.css';
-import { PreviousIcon, NextIcon, OpenIcon, DismissIcon, SkipIcon } from '../components/buttons/PhoneIcons'; // FORK (2026-11-14)
+import {
+  AnotherIcon,
+  BookmarkIcon,
+  DismissIcon,
+  HelpIcon,
+  LinkIcon,
+  LocateIcon,
+  NewTabIcon,
+  NextIcon,
+  NoteIcon,
+  OpenIcon,
+  OptionsIcon,
+  PreviousIcon,
+  PriorityIcon,
+  RescheduleIcon,
+  ReviewInEditorIcon,
+  SkipIcon,
+} from '../components/buttons/AnswerIcons'; // FORK (2026-11-14; 2026-11-21: desktop too)
 
-// Granular offset picker opened by the chevrons on Next / Open Editor / Skip:
-// a number stepper + a Days/Weeks/Months unit toggle in one shared row below
-// the button row (same visual convention as the ⚙️ Options row). The chevron
-// picks WHICH action the chosen offset applies to.
+// Granular offset picker opened by the Reschedule button: a number stepper + a
+// Days/Weeks/Months unit toggle in one row below the button row (same visual convention
+// as the Options row), and under it the three things the chosen date can do — Next
+// (record the review with it), Open (the same, then open the Rem) and Skip (move the date,
+// no review). FORK (2026-11-21, owner request): until then each of Next, Open and Skip had
+// a ▼ that opened the picker for its own action.
 type OffsetUnit = 'days' | 'weeks' | 'months';
 
-// FORK (2026-10-10, owner request): Previous, Next, Open, Skip and Dismiss share Dismiss's
-// width — the base button minimum. Split buttons count their chevron inside it.
-const MAIN_BUTTON_WIDTH = 95;
 dayjs.extend(dayjsDuration);
 
 // FORK (2026-11-14, owner request): on a phone every button of the answer rows is an icon,
 // with no words, so that the buttons take the least room — the main row fits on one line
-// (it took three). `phoneShare(n)` is a main-row button's share of that line (a split
-// button passes the same number as `rowShare` and adds its chevron); `PHONE_ICON_BUTTON`
-// is a button of fixed size, used where the line has room to spare.
+// (it took three). `phoneShare(n)` is a main-row button's share of that line;
+// `PHONE_ICON_BUTTON` is a button of fixed size, used where the line has room to spare.
+// FORK (2026-11-21, owner: "Add the mobile icons to web as well so they become familiar"): on
+// a computer each button shows the same icon over its word (Next: beside its word and date),
+// and the buttons are as wide as their words, not a fixed 95 px — so the row, with one
+// button more, is about as wide as before.
 const PHONE_BUTTON_HEIGHT = 44;
-const PHONE_ICON_SIZE = 20;
+const ICON_SIZE = isPhone ? 20 : 17;
+const OPTION_ICON_SIZE = isPhone ? 20 : 16;
 const phoneShare = (grow = 1): React.CSSProperties => ({
   flex: `${grow} 1 0`,
   minWidth: 0,
   width: 'auto',
   height: PHONE_BUTTON_HEIGHT,
-  padding: 0, // SplitButton's `rowShare` counts on this (its main part matches these buttons)
+  padding: 0,
   gap: 1,
 });
 const PHONE_ICON_BUTTON: React.CSSProperties = {
@@ -57,8 +77,8 @@ const PHONE_ICON_BUTTON: React.CSSProperties = {
   padding: 0,
   flexShrink: 0,
 };
-/** An emoji as a phone button's face. */
-const phoneEmoji = (emoji: string) => <div style={{ fontSize: PHONE_ICON_SIZE, lineHeight: 1 }}>{emoji}</div>;
+/** A main-row button on a computer: its width follows its word (the base button's is 88 px). */
+const DESKTOP_BUTTON: React.CSSProperties = { minWidth: 64, padding: '4px 10px', gap: 2 };
 
 const OFFSET_UNITS: { unit: OffsetUnit; label: string }[] = [
   { unit: 'days', label: 'Days' },
@@ -92,6 +112,8 @@ import {
   isMobileDeviceKey,
   queueSlotSwapKey, // FORK (Deviation 16)
   QueueSlotSwap,
+  remnoteEnvironmentId, // FORK (2026-11-21): Open's new tab
+  rotationWeekendId, // FORK (2026-11-21): which days a Rotation's weekend is
 } from '../lib/consts';
 import { getIncrementalRemFromRem, handleNextRepetitionClick, handleNextRepetitionManualOffset, rescheduleWithoutReview, updateReviewRemData, requestQueueDashboardRefocus } from '../lib/incremental_rem';
 import { parseRotation, describeRotation, ROTATION_HELP } from '../lib/rotation'; // FORK (2026-11-14): Rotation in plain language
@@ -108,7 +130,7 @@ import {
   QUEUE_INFO_BAR_OUTER_PADDING,
   QUEUE_PRIORITY_NEUTRAL_COLOR,
 } from '../components/QueueDistribution';
-import { remTitleEndsWithOpenLinkTag, extractExternalHttpUrlsFromRem } from '../lib/open_editor_link_tag';
+import { remTitleEndsWithOpenLinkTag, extractExternalHttpUrlsFromRem, remDocumentUrl } from '../lib/open_editor_link_tag';
 import { getRemReadPoint } from '../lib/remReadPoint';
 import { resolveRemTextForBreadcrumb } from '../lib/richTextRemRefs';
 import { QueueSessionCache } from '../lib/card_priority';
@@ -130,8 +152,8 @@ keepBorderVariableUndefinedOffPhone();
 export function AnswerButtons() {
   const plugin = usePlugin();
   const [showAdvancedOptions, setShowAdvancedOptions] = useState(false);
-  // Which button's chevron opened the offset row (null = closed).
-  const [offsetRowFor, setOffsetRowFor] = useState<null | 'next' | 'editor' | 'skip'>(null);
+  // Whether the Reschedule button has the offset picker open.
+  const [offsetRowOpen, setOffsetRowOpen] = useState(false);
   // Granular picker value — remembered across opens within this card.
   const [offsetValue, setOffsetValue] = useState(1);
   const [offsetUnit, setOffsetUnit] = useState<OffsetUnit>('days');
@@ -149,6 +171,11 @@ export function AnswerButtons() {
 
   const shouldDisplayShield = useIESetting(displayPriorityShieldId);
   const shouldDisplayWeightedShield = useIESetting(displayWeightedShieldId);
+  // FORK (2026-11-21): www or beta, for Open's new tab when the frame cannot see RemNote's
+  // site (remDocumentUrl). A hook, so above the early returns.
+  const remnoteEnvironment = useIESetting(remnoteEnvironmentId);
+  // FORK (2026-11-21): which days a Rotation's "weekends" are — its tooltip's words. A hook too.
+  const rotationWeekend = useIESetting(rotationWeekendId);
 
   // FORK (2026-08-14, bug-hunt #5/#6): row-level in-flight lock for every action
   // that mutates the rem or advances the queue.
@@ -536,7 +563,7 @@ export function AnswerButtons() {
   // brand-new item. The chosen value/unit deliberately persist; only the open
   // state resets.
   useEffect(() => {
-    setOffsetRowFor(null);
+    setOffsetRowOpen(false);
     // FORK (2026-08-15, review §2.1): reset the ⚙️ Options panel too. Its toggle
     // BUTTON renders inside `{!isProcessed && ...}` but the panel itself did not,
     // and unlike the offset row it was never reset per card — so "open Options →
@@ -575,9 +602,9 @@ export function AnswerButtons() {
   // FORK (2026-11-14): the Rotation text as lib/rotation.ts reads it — the same reading the
   // review writer uses. `invalid` = something is written and it was not understood; Next and
   // Open then say so in amber and fall back to the scheduler.
-  const rotationRule = parseRotation(incRemInfo.rotation);
+  const rotationRule = parseRotation(incRemInfo.rotation, { weekend: rotationWeekend });
   const hasInvalidRotation = rotationRule.kind === 'invalid';
-  const rotationWords = describeRotation(rotationRule);
+  const rotationWords = describeRotation(rotationRule, { weekend: rotationWeekend });
   const rotationTip = hasInvalidRotation
     ? ` — ${ROTATION_HELP} (written: "${incRemInfo.rotation}")`
     : rotationWords
@@ -714,6 +741,30 @@ export function AnswerButtons() {
     }
   };
 
+  // FORK (2026-11-21, owner request): Open's ↗ part — what Ctrl+Shift+G does. Open opens the
+  // Rem here and the queue is left behind; this opens it in a new browser tab, so the queue
+  // stays in this one: the review is recorded and the queue moves on, as with Next. An
+  // (OpenLink) item opens its link(s) instead, as Open does. The tab is opened first and
+  // synchronously, while the click still counts as the user's (pop-up blockers), and it does
+  // not wait for anything: in RemNote's desktop app window.open may hand the address to the
+  // system browser and return null, so null is no proof that nothing opened.
+  const openInNewTabNow = () => {
+    if (shouldSkipRemDocumentForOpenEditor) openExternalLinkTabsWhenOpenLinkTagged();
+    else window.open(remDocumentUrl(rem._id, remnoteEnvironment), '_blank');
+  };
+  const performOpenInNewTabFlow = async () => {
+    openInNewTabNow();
+    await handleNextClick();
+  };
+  // FORK (2026-11-21, owner request: "on an already reviewed item also add the chip to open it
+  // in a new tab"): the already-reviewed row's Open has the ↗ part too, schedule-neutral like the
+  // rest of that row (Deviation 8): the tab opens and the queue moves on, recording nothing — what
+  // that row's Open does in RemNote, and what Ctrl+Shift+G does on it.
+  const openInNewTabWithoutReview = async () => {
+    openInNewTabNow();
+    await plugin.queue.removeCurrentCardFromQueue();
+  };
+
   // Open Editor with a manual offset: same flow as the main click, but the
   // review is recorded with the chosen offset instead of the scheduler's date.
   const runOpenEditorWithOffset = async (offsetDays: number) => {
@@ -802,13 +853,45 @@ export function AnswerButtons() {
         flexWrap: 'wrap',
       };
 
-  /** FORK (2026-11-14): a button's face — its words on desktop, its icon on a phone. */
+  /** FORK (2026-11-14; 2026-11-21): a button's face — its icon alone on a phone, its icon
+   *  over its word on a computer. */
+  const iconLabel: React.CSSProperties = { ...buttonStyles.label, fontSize: '12px' };
   const face = (words: string, icon: React.ReactNode) =>
-    isPhone ? icon : <div style={buttonStyles.label}>{words}</div>;
-  /** FORK (2026-11-14): an Options button's face — its emoji and words on desktop, the
-   *  emoji alone on a phone (`emojiOnPhone` where two buttons share one on desktop). */
-  const optionFace = (emoji: string, words: string, emojiOnPhone: string = emoji) =>
-    isPhone ? phoneEmoji(emojiOnPhone) : <div style={buttonStyles.label}>{emoji} {words}</div>;
+    isPhone ? icon : (
+      <>
+        {icon}
+        <div style={iconLabel}>{words}</div>
+      </>
+    );
+  /** FORK (2026-11-14; 2026-11-21): an Options button's face — its icon alone on a phone,
+   *  its icon beside its words on a computer. Line icons, as in the main row (they were
+   *  emoji). */
+  const optionFace = (icon: React.ReactNode, words: string) =>
+    isPhone ? icon : (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+        {icon}
+        <span style={buttonStyles.label}>{words}</span>
+      </div>
+    );
+  /** Next's second line: the time until the next repetition, or the Rotation that was not understood. */
+  const nextWhen = hasInvalidRotation ? (
+    <div style={{ ...buttonStyles.sublabel, color: 'var(--rn-clr-yellow, #f59e0b)' }}>
+      {isPhone ? 'invalid' : 'invalid rotation'}
+    </div>
+  ) : (
+    <div style={buttonStyles.sublabel}><NextRepTime rem={incRemInfo} bare /></div>
+  );
+  // Outline colouring (Dismiss-style): border + font only, neutral background.
+  const openColour: React.CSSProperties = {
+    color: 'var(--rn-clr-green, #16a34a)',
+    border: '1px solid var(--rn-clr-green, #16a34a)',
+  };
+  const openTitle = shouldSkipRemDocumentForOpenEditor
+    ? 'Open external link(s) in new tab(s), then advance the queue (title ends with "(OpenLink)" — no Rem document tab)'
+    : 'Open (Ctrl+G): open this Rem in the editor, then advance (external URLs open in tabs only when the title ends with "(OpenLink)")';
+  const newTabTitle = shouldSkipRemDocumentForOpenEditor
+    ? 'Open in a new tab (Ctrl+Shift+G): open the external link(s) in new tab(s), record the review and move on'
+    : 'Open in a new tab (Ctrl+Shift+G): record the review, move on, and open this Rem in a new browser tab — the queue stays in this one';
 
   const dividerStyle: React.CSSProperties = {
     width: '1px',
@@ -858,9 +941,9 @@ export function AnswerButtons() {
               await plugin.queue.goBackToPreviousCard();
             })}
             title="Previous: Go back to the previous card in the queue"
-            style={isPhone ? PHONE_ICON_BUTTON : undefined} // FORK (2026-11-14)
+            style={isPhone ? PHONE_ICON_BUTTON : DESKTOP_BUTTON} // FORK (2026-11-14; 2026-11-21)
           >
-            {face('Previous', <PreviousIcon size={PHONE_ICON_SIZE} />)}
+            {face('Previous', <PreviousIcon size={ICON_SIZE} />)}
           </Button>
 
           <div
@@ -888,19 +971,33 @@ export function AnswerButtons() {
             </span>
           </div>
 
-          <Button
-            variant="secondary"
-            disabled={isBusy}
-            style={{
-              color: 'var(--rn-clr-green, #16a34a)',
-              border: '1px solid var(--rn-clr-green, #16a34a)',
-              ...(isPhone ? PHONE_ICON_BUTTON : {}), // FORK (2026-11-14)
-            }}
-            onClick={() => runExclusive(openEditorWithoutReview)}
-            title="Open: open this Rem in the editor without re-reviewing it — its schedule stays as it is"
-          >
-            {face('Open', <OpenIcon size={PHONE_ICON_SIZE} />)}
-          </Button>
+          {isPhone ? (
+            <Button
+              variant="secondary"
+              disabled={isBusy}
+              style={{ ...openColour, ...PHONE_ICON_BUTTON }} // FORK (2026-11-14)
+              onClick={() => runExclusive(openEditorWithoutReview)}
+              title="Open: open this Rem in the editor without re-reviewing it — its schedule stays as it is"
+            >
+              {face('Open', <OpenIcon size={ICON_SIZE} />)}
+            </Button>
+          ) : (
+            // FORK (2026-11-21, owner request): with the ↗ part, as on the normal row — here
+            // schedule-neutral too (openInNewTabWithoutReview).
+            <SplitButton
+              variant="secondary"
+              disabled={isBusy}
+              style={{ ...openColour, ...DESKTOP_BUTTON }}
+              onClick={() => runExclusive(openEditorWithoutReview)}
+              title="Open: open this Rem in the editor without re-reviewing it — its schedule stays as it is"
+              onChevronClick={() => runExclusive(openInNewTabWithoutReview)}
+              chevronContent={<NewTabIcon size={15} />}
+              chevronTitle="Open in a new tab (Ctrl+Shift+G): open this Rem in a new browser tab and move on, without re-reviewing it — its schedule stays as it is"
+              chevronDisabled={isBusy}
+            >
+              {face('Open', <OpenIcon size={ICON_SIZE} />)}
+            </SplitButton>
+          )}
 
           {/* Plain secondary styling, exactly like Previous: NOTHING in this row
               changes the item's schedule, and the buttons should look like it.
@@ -914,9 +1011,9 @@ export function AnswerButtons() {
               await plugin.queue.removeCurrentCardFromQueue();
             })}
             title="Next: move on to the next item — this item's schedule is left as it is"
-            style={isPhone ? PHONE_ICON_BUTTON : undefined} // FORK (2026-11-14)
+            style={isPhone ? PHONE_ICON_BUTTON : DESKTOP_BUTTON} // FORK (2026-11-14; 2026-11-21)
           >
-            {face('Next', <NextIcon size={PHONE_ICON_SIZE} />)}
+            {face('Next', <NextIcon size={ICON_SIZE} />)}
           </Button>
         </div>
       )}
@@ -934,75 +1031,87 @@ export function AnswerButtons() {
             await plugin.queue.goBackToPreviousCard();
           })}
           title="Previous: Go back to the previous card in the queue"
-          style={isPhone ? phoneShare() : { width: MAIN_BUTTON_WIDTH }}
+          style={isPhone ? phoneShare() : DESKTOP_BUTTON}
         >
-          {face('Previous', <PreviousIcon size={PHONE_ICON_SIZE} />)}
+          {face('Previous', <PreviousIcon size={ICON_SIZE} />)}
         </Button>
 
-        <SplitButton
+        {/* FORK (2026-11-21, owner request): no ▼ any more — the Reschedule button below
+            opens the date picker for Next, Open and Skip alike. */}
+        <Button
           variant="secondary"
           disabled={isBusy}
           onClick={() => runExclusive(handleNextClick)}
           title={`Next (Cmd+Right / Ctrl+Right, or Opt+T): Mark as reviewed, calculate next interval, and advance to next item${rotationTip}`}
-          onChevronClick={() => setOffsetRowFor((v) => (v === 'next' ? null : 'next'))}
-          chevronActive={offsetRowFor === 'next'}
-          // FORK (2026-11-14): on a phone Next is the widest button of the line — it alone
-          // keeps its second line, the time until the next repetition.
-          width={isPhone ? undefined : MAIN_BUTTON_WIDTH}
-          rowShare={isPhone ? 1.5 : undefined}
           style={{
             // Outline colouring (Dismiss-style): border + font only, neutral background.
             color: 'var(--rn-clr-blue, #3b82f6)',
             border: '1px solid var(--rn-clr-blue, #3b82f6)',
             ...warningStyle,
-            ...(isPhone ? { height: PHONE_BUTTON_HEIGHT, gap: 1 } : {}),
+            // FORK (2026-11-14): on a phone Next is the widest button of the line — it alone
+            // keeps its second line, the time until the next repetition.
+            ...(isPhone ? phoneShare(1.5) : { ...DESKTOP_BUTTON, padding: '4px 12px' }),
           }}
         >
-          {face('Next', <NextIcon size={PHONE_ICON_SIZE} />)}
-          {hasInvalidRotation ? (
-            <div style={{ ...buttonStyles.sublabel, color: 'var(--rn-clr-yellow, #f59e0b)' }}>
-              {isPhone ? 'invalid' : 'invalid rotation'}
-            </div>
+          {isPhone ? (
+            <>
+              <NextIcon size={ICON_SIZE} />
+              {nextWhen}
+            </>
           ) : (
-            <div style={buttonStyles.sublabel}><NextRepTime rem={incRemInfo} bare /></div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+              <NextIcon size={ICON_SIZE} />
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
+                <div style={buttonStyles.label}>Next</div>
+                {nextWhen}
+              </div>
+            </div>
           )}
-        </SplitButton>
+        </Button>
 
-        <SplitButton
-          variant="secondary"
-          disabled={isBusy}
-          // runExclusive reaches `await fn()` without yielding, so
-          // performOpenEditorFlow's synchronous first statement
-          // (openExternalLinkTabsWhenOpenLinkTagged) still runs in the click's own
-          // tick — the user-gesture token for window.open survives the wrapper.
-          onClick={() => runExclusive(performOpenEditorFlow)}
-          width={isPhone ? undefined : MAIN_BUTTON_WIDTH}
-          rowShare={isPhone ? 1 : undefined} // FORK (2026-11-14)
-          style={{
-            // Outline colouring (Dismiss-style): border + font only, neutral background.
-            color: 'var(--rn-clr-green, #16a34a)',
-            border: '1px solid var(--rn-clr-green, #16a34a)',
-            ...warningStyle,
-            ...(isPhone ? { height: PHONE_BUTTON_HEIGHT } : {}),
-          }}
-          title={
-            shouldSkipRemDocumentForOpenEditor
-              ? 'Open external link(s) in new tab(s), then advance the queue (title ends with "(OpenLink)" — no Rem document tab)'
-              : 'Open (Ctrl+G): open this Rem in the editor, then advance (external URLs open in tabs only when the title ends with "(OpenLink)")'
-          }
-          onChevronClick={() => setOffsetRowFor((v) => (v === 'editor' ? null : 'editor'))}
-          chevronActive={offsetRowFor === 'editor'}
+        {/* Open. FORK (2026-11-21, owner request): no second line ("it being shown on Next
+            only is fine"), and on a computer its side part opens the Rem in a new browser
+            tab (performOpenInNewTabFlow, Ctrl+Shift+G) instead of the date picker. A phone
+            has no side part: RemNote's app has no tabs to open. runExclusive reaches
+            `await fn()` without yielding, so each flow's synchronous first statement (the
+            window.open) still runs in the click's own tick — the user-gesture token survives
+            the wrapper. */}
+        {isPhone ? (
+          <Button
+            variant="secondary"
+            disabled={isBusy}
+            onClick={() => runExclusive(performOpenEditorFlow)}
+            title={openTitle}
+            style={{ ...openColour, ...warningStyle, ...phoneShare() }}
+          >
+            <OpenIcon size={ICON_SIZE} />
+          </Button>
+        ) : (
+          <SplitButton
+            variant="secondary"
+            disabled={isBusy}
+            onClick={() => runExclusive(performOpenEditorFlow)}
+            title={openTitle}
+            style={{ ...openColour, ...warningStyle, ...DESKTOP_BUTTON }}
+            onChevronClick={() => runExclusive(performOpenInNewTabFlow)}
+            chevronContent={<NewTabIcon size={15} />}
+            chevronTitle={newTabTitle}
+            chevronDisabled={isBusy}
+          >
+            {face('Open', <OpenIcon size={ICON_SIZE} />)}
+          </SplitButton>
+        )}
+
+        {/* FORK (2026-11-21, owner request: "make rescheduling its own button"): opens the
+            date picker below — the three ▼ of Next, Open and Skip in one button. */}
+        <Button
+          variant={offsetRowOpen ? 'primary' : 'secondary'}
+          onClick={() => setOffsetRowOpen((open) => !open)}
+          title="Reschedule: choose a date, then record the review with it (Next), also open the Rem (Open), or move the date without a review (Skip)"
+          style={isPhone ? phoneShare() : DESKTOP_BUTTON}
         >
-          {face('Open', <OpenIcon size={PHONE_ICON_SIZE} />)}
-          {/* FORK (2026-11-14): no second line on a phone — it repeats the one under Next. */}
-          {isPhone ? null : hasInvalidRotation ? (
-            <div style={{ ...buttonStyles.sublabel, color: 'var(--rn-clr-yellow, #f59e0b)' }}>
-              invalid rotation
-            </div>
-          ) : (
-            <div style={buttonStyles.sublabel}><NextRepTime rem={incRemInfo} bare /></div>
-          )}
-        </SplitButton>
+          {face('Reschedule', <RescheduleIcon size={ICON_SIZE} />)}
+        </Button>
 
         {/* FORK (Deviation 16, 2026-10-10): 🔄 another item — set this Incremental Rem
             aside for the session and show a different due one in this same queue slot,
@@ -1024,11 +1133,10 @@ export function AnswerButtons() {
               }
             }
           })}
-          // Icon-only: half the base button's 95px minimum, so the main row still fits
-          // on one line in the narrower Beautiful card.
-          style={isPhone ? phoneShare() : { minWidth: 48, padding: '10px 12px' }}
+          style={isPhone ? phoneShare() : DESKTOP_BUTTON}
         >
-          <div style={{ fontSize: 20, lineHeight: 1 }}>🔄</div>
+          {/* FORK (2026-11-21): a line icon and a word, like the rest of the row (it was the 🔄 emoji alone). */}
+          {face('Another', <AnotherIcon size={ICON_SIZE} />)}
         </Button>
 
         <Button
@@ -1082,78 +1190,100 @@ export function AnswerButtons() {
             console.log('[Dismiss] Both operations settled');
           })}
           title="Dismiss (or Opt+X twice — the same key makes a Rem incremental): permanently finish this item by removing its Incremental power-up"
-          style={isPhone ? phoneShare() : { width: MAIN_BUTTON_WIDTH }}
+          style={isPhone ? phoneShare() : DESKTOP_BUTTON}
         >
-          {face('Dismiss', <DismissIcon size={PHONE_ICON_SIZE} />)}
+          {face('Dismiss', <DismissIcon size={ICON_SIZE} />)}
         </Button>
 
         <Button
           onClick={() => setShowAdvancedOptions(!showAdvancedOptions)}
           variant={showAdvancedOptions ? "primary" : "secondary"}
-          title="Toggle advanced options"
-          style={isPhone ? phoneShare() : undefined} // FORK (2026-11-14)
+          title="Options: change the priority, add a review note, help"
+          style={isPhone ? phoneShare() : DESKTOP_BUTTON} // FORK (2026-11-14; 2026-11-21)
         >
-          {face('⚙️ Options', phoneEmoji('⚙️'))}
+          {face('Options', <OptionsIcon size={ICON_SIZE} />)}
         </Button>
 
-        {/* FORK (2026-10-11, owner request): Skip goes last — Previous first, Skip last. */}
-        <SplitButton
+        {/* FORK (2026-10-11, owner request): Skip goes last — Previous first, Skip last.
+            FORK (2026-11-21): no ▼ — Skip to a date is in the Reschedule picker. */}
+        <Button
           variant="secondary"
           disabled={isBusy}
           onClick={() => runExclusive(async () => {
             await plugin.queue.removeCurrentCardFromQueue();
           })}
           title="Skip (Opt+B): Move to the next item without recording a review or rescheduling"
-          onChevronClick={() => setOffsetRowFor((v) => (v === 'skip' ? null : 'skip'))}
-          chevronActive={offsetRowFor === 'skip'}
-          width={isPhone ? undefined : MAIN_BUTTON_WIDTH}
-          rowShare={isPhone ? 1 : undefined} // FORK (2026-11-14)
           style={{
             // Outline colouring (Dismiss-style): border + font only, neutral background.
             color: 'var(--rn-clr-purple, #8b5cf6)',
             border: '1px solid var(--rn-clr-purple, #8b5cf6)',
-            ...(isPhone ? { height: PHONE_BUTTON_HEIGHT } : {}),
+            ...(isPhone ? phoneShare() : DESKTOP_BUTTON),
           }}
         >
-          {face('Skip', <SkipIcon size={PHONE_ICON_SIZE} />)}
-        </SplitButton>
+          {face('Skip', <SkipIcon size={ICON_SIZE} />)}
+        </Button>
       </div>
       )}
 
-      {/* Offset picker — opened by the chevrons on Next / Open Editor / Skip.
-          Number stepper + unit toggle + live landing date + one Apply button.
-          Same visual convention as the ⚙️ Options row below. */}
-      {/* FORK (2026-10-11, reproduced live): `!isProcessed` — as for the ⚙️ Options panel
+      {/* Offset picker — opened by the Reschedule button (FORK, 2026-11-21; until then by the
+          ▼ of Next, Open and Skip, each for its own action). Number stepper + unit toggle +
+          live landing date, and under them one button per action the date can go with.
+          Same visual convention as the Options row below. */}
+      {/* FORK (2026-10-11, reproduced live): `!isProcessed` — as for the Options panel
           below. An item whose due date moves into the future while the picker is open (a
           review on another device, a date changed by hand) switches to the already-reviewed
-          row, and the picker's Apply would still have recorded a review there. */}
-      {!isProcessed && offsetRowFor && (() => {
+          row, and the picker's buttons would still have recorded a review there. */}
+      {!isProcessed && offsetRowOpen && (() => {
         const offsetDays = offsetToDays(offsetValue, offsetUnit);
         const landing = dayjs().startOf('day').add(offsetDays, 'day');
         const unitWord = offsetValue === 1 ? offsetUnit.slice(0, -1) : offsetUnit;
-        const applyLabel =
-          offsetRowFor === 'next'
-            ? `Next in ${offsetValue} ${unitWord}`
-            : offsetRowFor === 'editor'
-              ? `Open in ${offsetValue} ${unitWord}`
-              : `Skip to ${offsetValue} ${unitWord}`;
-        // Outline colouring per mode, matching the main buttons (border + font only).
-        const applyStyle =
-          offsetRowFor === 'next'
-            ? { color: 'var(--rn-clr-blue, #3b82f6)', border: '1px solid var(--rn-clr-blue, #3b82f6)' }
-            : offsetRowFor === 'editor'
-              ? { color: 'var(--rn-clr-green, #16a34a)', border: '1px solid var(--rn-clr-green, #16a34a)' }
-              : { color: 'var(--rn-clr-purple, #8b5cf6)', border: '1px solid var(--rn-clr-purple, #8b5cf6)' };
-        const runApply = () => runExclusive(async () => {
-          setOffsetRowFor(null);
-          if (offsetRowFor === 'next') {
+        const amount = `${offsetValue} ${unitWord}`;
+        type OffsetAction = 'next' | 'editor' | 'skip';
+        const runWith = (action: OffsetAction) => runExclusive(async () => {
+          setOffsetRowOpen(false);
+          if (action === 'next') {
             await runManualNext(offsetDays);
-          } else if (offsetRowFor === 'editor') {
+          } else if (action === 'editor') {
             await runOpenEditorWithOffset(offsetDays);
           } else {
             await rescheduleWithoutReview(plugin, incRemInfo, offsetDays);
           }
         });
+        // The three actions the ▼ of Next, Open and Skip used to pick, with the main row's
+        // icons and colours (border + font only). On a phone each says its action alone.
+        const offsetActions: {
+          action: OffsetAction;
+          icon: React.ReactNode;
+          words: string;
+          short: string;
+          colour: string;
+          title: string;
+        }[] = [
+          {
+            action: 'next',
+            icon: <NextIcon size={16} />,
+            words: `Next in ${amount}`,
+            short: 'Next',
+            colour: 'var(--rn-clr-blue, #3b82f6)',
+            title: `Record a review and schedule the next repetition in ${offsetDays} day(s) — also Enter in the number field`,
+          },
+          {
+            action: 'editor',
+            icon: <OpenIcon size={16} />,
+            words: `Open, next in ${amount}`,
+            short: 'Open',
+            colour: 'var(--rn-clr-green, #16a34a)',
+            title: `Record a review scheduled in ${offsetDays} day(s), then open this Rem in the editor`,
+          },
+          {
+            action: 'skip',
+            icon: <SkipIcon size={16} />,
+            words: `Skip to ${amount}`,
+            short: 'Skip',
+            colour: 'var(--rn-clr-purple, #8b5cf6)',
+            title: `Move the next repetition to ${offsetDays} day(s) from now, without recording a review`,
+          },
+        ];
         const stepBtnStyle: React.CSSProperties = {
           width: 28,
           height: 28,
@@ -1173,147 +1303,154 @@ export function AnswerButtons() {
           <div
             style={{
               display: 'flex',
-              gap: '10px',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              justifyContent: 'center',
+              flexDirection: 'column',
+              gap: '8px',
               backgroundColor: 'var(--rn-clr-background-secondary)',
               padding: '8px 12px',
               borderRadius: '8px',
               border: '1px solid var(--rn-clr-border-primary)',
             }}
           >
-            <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--rn-clr-content-tertiary)' }}>
-              {offsetRowFor === 'next' ? 'Next in:' : offsetRowFor === 'editor' ? 'Open in:' : 'Skip to (no review):'}
-            </span>
-
-            {/* Stepper: − [n] + */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-              <button
-                style={stepBtnStyle}
-                title="Decrease"
-                onClick={() => setOffsetValue((v) => Math.max(1, v - 1))}
-              >
-                −
-              </button>
-              <input
-                type="number"
-                min={1}
-                max={999}
-                value={offsetValue}
-                onChange={(e) => {
-                  // FORK (2026-08-14, bug-hunt #37): allow the field to be empty
-                  // while editing. This is a CONTROLLED input, so ignoring NaN
-                  // meant the old value was re-rendered immediately: deleting both
-                  // digits of "12" was impossible, and changing it required
-                  // select-all-then-type. 0 is a valid transient state; the value
-                  // is clamped on blur and on apply.
-                  const t = e.target.value;
-                  if (t === '') {
-                    setOffsetValue(0);
-                    return;
-                  }
-                  const n = parseInt(t, 10);
-                  if (!isNaN(n)) setOffsetValue(Math.min(999, n));
-                }}
-                onBlur={() => setOffsetValue((v) => Math.min(999, Math.max(1, v || 1)))}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') runApply();
-                  if (e.key === 'Escape') setOffsetRowFor(null);
-                  // FORK (2026-10-11, review): the row closes and this field with it; hand the
-                  // keyboard back to RemNote, or the next shortcut is lost in this frame.
-                  if (e.key === 'Enter' || e.key === 'Escape') handFocusBackToRemNote();
-                  e.stopPropagation();
-                }}
-                style={{
-                  width: 52,
-                  height: 28,
-                  textAlign: 'center',
-                  fontSize: 13,
-                  fontWeight: 600,
-                  borderRadius: 8,
-                  border: '1px solid var(--rn-clr-border-primary)',
-                  backgroundColor: 'var(--rn-clr-background-primary)',
-                  color: 'var(--rn-clr-content-primary)',
-                  outline: 'none',
-                }}
-              />
-              <button
-                style={stepBtnStyle}
-                title="Increase"
-                onClick={() => setOffsetValue((v) => Math.min(999, v + 1))}
-              >
-                +
-              </button>
-            </div>
-
-            {/* Unit segmented toggle */}
             <div
               style={{
-                display: 'inline-flex',
-                borderRadius: 8,
-                border: '1px solid var(--rn-clr-border-primary)',
-                overflow: 'hidden',
+                display: 'flex',
+                gap: '10px',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'center',
               }}
             >
-              {OFFSET_UNITS.map(({ unit, label }) => (
+              {/* Stepper: − [n] + */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                 <button
-                  key={unit}
-                  onClick={() => setOffsetUnit(unit)}
-                  style={{
-                    padding: '5px 12px',
-                    fontSize: 12,
-                    fontWeight: 600,
-                    border: 'none',
-                    cursor: 'pointer',
-                    backgroundColor:
-                      offsetUnit === unit
-                        ? 'var(--rn-clr-button-primary-bg, #3b82f6)'
-                        : 'var(--rn-clr-background-primary)',
-                    color: offsetUnit === unit ? '#ffffff' : 'var(--rn-clr-content-primary)',
-                    transition: 'background-color 0.15s',
-                  }}
+                  style={stepBtnStyle}
+                  title="Decrease"
+                  onClick={() => setOffsetValue((v) => Math.max(1, v - 1))}
                 >
-                  {label}
+                  −
                 </button>
-              ))}
+                <input
+                  type="number"
+                  min={1}
+                  max={999}
+                  value={offsetValue}
+                  title="Enter: Next with this date. Escape: close."
+                  onChange={(e) => {
+                    // FORK (2026-08-14, bug-hunt #37): allow the field to be empty
+                    // while editing. This is a CONTROLLED input, so ignoring NaN
+                    // meant the old value was re-rendered immediately: deleting both
+                    // digits of "12" was impossible, and changing it required
+                    // select-all-then-type. 0 is a valid transient state; the value
+                    // is clamped on blur and on apply.
+                    const t = e.target.value;
+                    if (t === '') {
+                      setOffsetValue(0);
+                      return;
+                    }
+                    const n = parseInt(t, 10);
+                    if (!isNaN(n)) setOffsetValue(Math.min(999, n));
+                  }}
+                  onBlur={() => setOffsetValue((v) => Math.min(999, Math.max(1, v || 1)))}
+                  onKeyDown={(e) => {
+                    // FORK (2026-11-21): Enter is Next — the first of the three, as it was the
+                    // action of the ▼ opened most.
+                    if (e.key === 'Enter') runWith('next');
+                    if (e.key === 'Escape') setOffsetRowOpen(false);
+                    // FORK (2026-10-11, review): the row closes and this field with it; hand the
+                    // keyboard back to RemNote, or the next shortcut is lost in this frame.
+                    if (e.key === 'Enter' || e.key === 'Escape') handFocusBackToRemNote();
+                    e.stopPropagation();
+                  }}
+                  style={{
+                    width: 52,
+                    height: 28,
+                    textAlign: 'center',
+                    fontSize: 13,
+                    fontWeight: 600,
+                    borderRadius: 8,
+                    border: '1px solid var(--rn-clr-border-primary)',
+                    backgroundColor: 'var(--rn-clr-background-primary)',
+                    color: 'var(--rn-clr-content-primary)',
+                    outline: 'none',
+                  }}
+                />
+                <button
+                  style={stepBtnStyle}
+                  title="Increase"
+                  onClick={() => setOffsetValue((v) => Math.min(999, v + 1))}
+                >
+                  +
+                </button>
+              </div>
+
+              {/* Unit segmented toggle */}
+              <div
+                style={{
+                  display: 'inline-flex',
+                  borderRadius: 8,
+                  border: '1px solid var(--rn-clr-border-primary)',
+                  overflow: 'hidden',
+                }}
+              >
+                {OFFSET_UNITS.map(({ unit, label }) => (
+                  <button
+                    key={unit}
+                    onClick={() => setOffsetUnit(unit)}
+                    style={{
+                      padding: '5px 12px',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      border: 'none',
+                      cursor: 'pointer',
+                      backgroundColor:
+                        offsetUnit === unit
+                          ? 'var(--rn-clr-button-primary-bg, #3b82f6)'
+                          : 'var(--rn-clr-background-primary)',
+                      color: offsetUnit === unit ? '#ffffff' : 'var(--rn-clr-content-primary)',
+                      transition: 'background-color 0.15s',
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Landing date preview */}
+              <span style={{ fontSize: '12px', color: 'var(--rn-clr-content-tertiary)', whiteSpace: 'nowrap' }}>
+                → {landing.format('ddd, MMM D')}{offsetDays !== offsetValue || offsetUnit !== 'days' ? ` (${offsetDays}d)` : ''}
+              </span>
             </div>
 
-            {/* Landing date preview */}
-            <span style={{ fontSize: '12px', color: 'var(--rn-clr-content-tertiary)', whiteSpace: 'nowrap' }}>
-              → {landing.format('ddd, MMM D')}{offsetDays !== offsetValue || offsetUnit !== 'days' ? ` (${offsetDays}d)` : ''}
-            </span>
-
-            <Button
-              variant="secondary"
-              style={{ ...applyStyle, ...(isPhone ? { minWidth: 0, height: 32, padding: '0 12px' } : {}) }}
-              onClick={runApply}
-              title={
-                offsetRowFor === 'next'
-                  ? `Record a review and schedule the next repetition in ${offsetDays} day(s)`
-                  : offsetRowFor === 'editor'
-                    ? `Record a review scheduled in ${offsetDays} day(s), then open the editor`
-                    : `Reschedule ${offsetDays} day(s) from now without recording a review`
-              }
+            <div
+              style={{
+                display: 'flex',
+                gap: '8px',
+                flexWrap: isPhone ? 'nowrap' : 'wrap',
+                justifyContent: 'center',
+              }}
             >
-              {isPhone ? (
-                // FORK (2026-11-14): the action's icon and the amount, in place of the sentence.
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
-                  {offsetRowFor === 'next' ? (
-                    <NextIcon size={16} />
-                  ) : offsetRowFor === 'editor' ? (
-                    <OpenIcon size={16} />
-                  ) : (
-                    <SkipIcon size={16} />
-                  )}
-                  <span style={buttonStyles.label}>
-                    {offsetValue} {unitWord}
-                  </span>
-                </div>
-              ) : (
-                <div style={buttonStyles.label}>{applyLabel}</div>
-              )}
-            </Button>
+              {offsetActions.map(({ action, icon, words, short, colour, title }) => (
+                <Button
+                  key={action}
+                  variant="secondary"
+                  disabled={isBusy}
+                  onClick={() => runWith(action)}
+                  title={title}
+                  style={{
+                    color: colour,
+                    border: `1px solid ${colour}`,
+                    minWidth: 0,
+                    height: 34,
+                    ...(isPhone ? { flex: '1 1 0', padding: 0 } : { padding: '0 12px' }),
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                    {icon}
+                    <span style={buttonStyles.label}>{isPhone ? short : words}</span>
+                  </div>
+                </Button>
+              ))}
+            </div>
           </div>
         );
       })()}
@@ -1332,22 +1469,18 @@ export function AnswerButtons() {
           borderRadius: '8px',
           border: '1px solid var(--rn-clr-border-primary)'
         }}>
-          {/* FORK (2026-11-14): on a phone every button of this panel shows its emoji alone
-              (optionFace), at PHONE_ICON_BUTTON's size; its words go to the title. */}
-          <Button
-            onClick={async () => { await plugin.widget.openPopup('reschedule', { remId: rem._id }); }}
-            style={isPhone ? PHONE_ICON_BUTTON : undefined}
-            title={isPhone ? 'Reschedule' : undefined}
-          >
-            {optionFace('🗓️', 'Reschedule')}
-          </Button>
+          {/* FORK (2026-11-14): on a phone every button of this panel shows its icon alone
+              (optionFace), at PHONE_ICON_BUTTON's size; its words go to the title.
+              FORK (2026-11-21): no Reschedule here any more — the main row has its own
+              Reschedule button (the date picker); Ctrl+J still opens upstream's reschedule
+              popup. And line icons, as in the main row (they were emoji). */}
 
           <Button
             onClick={async () => { await plugin.widget.openPopup('priority', { remId: rem._id }); }}
             style={isPhone ? PHONE_ICON_BUTTON : undefined}
             title={isPhone ? 'Change Priority' : undefined}
           >
-            {optionFace('⚡', 'Change Priority')}
+            {optionFace(<PriorityIcon size={OPTION_ICON_SIZE} />, 'Change Priority')}
           </Button>
 
           {/* FORK (2026-08-15, review §2.2): inside the row lock. This writes through
@@ -1369,7 +1502,7 @@ export function AnswerButtons() {
               style={isPhone ? PHONE_ICON_BUTTON : undefined}
               title={isPhone ? 'Review with Timer' : undefined}
             >
-              {optionFace('📝', 'Review with Timer', '⏱️')}
+              {optionFace(<ReviewInEditorIcon size={OPTION_ICON_SIZE} />, 'Review with Timer')}
             </Button>
           )}
 
@@ -1386,7 +1519,7 @@ export function AnswerButtons() {
             }}
             title="Review note: attach an observation to this repetition's history entry (saved when you press Next / Reschedule / Dismiss)"
           >
-            {optionFace('📝', 'Review Note')}
+            {optionFace(<NoteIcon size={OPTION_ICON_SIZE} />, 'Review Note')}
           </Button>
 
           {FORK_FEATURES.pdfReader && activeHighlightId && (
@@ -1397,7 +1530,7 @@ export function AnswerButtons() {
               style={{ color: 'var(--rn-clr-yellow, #d97706)', ...(isPhone ? PHONE_ICON_BUTTON : {}) }}
               title={isPhone ? 'Scroll to Highlight' : undefined}
             >
-              {optionFace('✨', 'Scroll to Highlight')}
+              {optionFace(<LocateIcon size={OPTION_ICON_SIZE} />, 'Scroll to Highlight')}
             </Button>
           )}
 
@@ -1416,7 +1549,7 @@ export function AnswerButtons() {
               }}
               title="Scroll to Bookmark: Jump to your last saved reading position in the document"
             >
-              {optionFace('🔖', `Scroll to Bookmark${readerBookmarkIsLatest ? ' • latest' : ''}`)}
+              {optionFace(<BookmarkIcon size={OPTION_ICON_SIZE} />, `Scroll to Bookmark${readerBookmarkIsLatest ? ' • latest' : ''}`)}
             </Button>
           )}
 
@@ -1436,7 +1569,7 @@ export function AnswerButtons() {
               style={{ color: 'var(--rn-clr-green, #16a34a)', ...(isPhone ? PHONE_ICON_BUTTON : {}) }}
               title={`Read point set on a descendant rem: "${remReadPointInfo.text}". Click to open it in the Editor — this reviews the current IncRem (starts its timer) and jumps to the read point.`}
             >
-              {optionFace('🔖', `Read point${remReadPointInfo.isLatest ? ' • latest' : ''}`, '📍')}
+              {optionFace(<BookmarkIcon size={OPTION_ICON_SIZE} />, `Read point${remReadPointInfo.isLatest ? ' • latest' : ''}`)}
             </Button>
           )}
 
@@ -1462,7 +1595,7 @@ export function AnswerButtons() {
               style={{ color: 'var(--rn-clr-blue, #2563eb)', ...(isPhone ? PHONE_ICON_BUTTON : {}) }}
               title={isPhone ? 'Open Web Clipper URL' : undefined}
             >
-              {optionFace('📎', 'Open Web Clipper URL')}
+              {optionFace(<LinkIcon size={OPTION_ICON_SIZE} />, 'Open Web Clipper URL')}
             </Button>
           )}
 
@@ -1471,7 +1604,7 @@ export function AnswerButtons() {
             style={isPhone ? PHONE_ICON_BUTTON : undefined}
             title={isPhone ? 'Help' : undefined}
           >
-            {optionFace('ℹ️', 'Help')}
+            {optionFace(<HelpIcon size={OPTION_ICON_SIZE} />, 'Help')}
           </Button>
         </div>
       )}

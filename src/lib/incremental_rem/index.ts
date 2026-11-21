@@ -21,6 +21,7 @@ import {
   pendingQueueDashboardRefocusKey,
   dismissedPowerupCode,
   queueLeftAfterReviewKey, // FORK (2026-11-14)
+  rotationWeekendId, // FORK (2026-11-21): which days a Rotation's weekend is
 } from '../consts';
 import { recordQueueWidgetEvent } from '../queue_diagnostics'; // FORK (2026-11-14)
 import { parseRotation, nextRotationDate } from '../rotation'; // FORK (2026-11-14): Rotation in plain language
@@ -430,7 +431,9 @@ export async function updateReviewRemData(
     // "every 2 weeks on monday"), whose skipped weeks or months are counted from the date
     // the item was due on, so a late review keeps the rhythm. No rotation, or one that
     // cannot be read: the scheduler decides.
-    const rotated = nextRotationDate(parseRotation(incRem.rotation), Date.now(), incRem.nextRepDate);
+    // FORK (2026-11-21): "weekdays" and "weekends" by the setting Weekend Days.
+    const weekend = await getIESetting(plugin, rotationWeekendId);
+    const rotated = nextRotationDate(parseRotation(incRem.rotation, { weekend }), Date.now(), incRem.nextRepDate);
     if (rotated) {
       nextRepDateToUse = rotated.date;
       if (lastEntry) {

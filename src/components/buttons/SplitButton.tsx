@@ -12,33 +12,25 @@ interface SplitButtonProps {
   onClick: () => Promise<void> | void;
   /** Dropdown items. Ignored when onChevronClick is provided. */
   menuItems?: MenuItem[];
-  /** When set, the chevron becomes a plain toggle (no dropdown): it calls this
-      instead of opening the menu. Used by the answer buttons to open a shared
-      offset row below the button row instead of a per-button popover. */
+  /** When set, the side part is a plain button (no dropdown): it calls this instead of
+      opening the menu. The queue's Open uses it for its new-tab part. */
   onChevronClick?: () => void;
-  /** Marks the chevron as "its panel is open" (glyph flips to ▲). */
+  /** Marks the side part as "its panel is open" (the default glyph flips to ▲). */
   chevronActive?: boolean;
+  /** FORK (2026-11-21): what the side part shows instead of ▼ / ▲ — Open's ↗ icon. */
+  chevronContent?: React.ReactNode;
+  /** FORK (2026-11-21): the side part's tooltip (default "More scheduling options"). */
+  chevronTitle?: string;
+  /** FORK (2026-11-21): greys out and blocks the side part — for a side part that acts,
+      like Open's new tab, rather than opening a panel. */
+  chevronDisabled?: boolean;
   style?: React.CSSProperties;
   title?: string;
-  /** Greys out and blocks the main click area (the chevron stays usable). */
+  /** Greys out and blocks the main click area (the side part follows `chevronDisabled`). */
   disabled?: boolean;
-  /** FORK (2026-10-10): fixed TOTAL width — main part plus chevron. Used by the queue's
-   *  answer row so every main button matches Dismiss (95 px); the chevron narrows to
-   *  COMPACT_CHEVRON_WIDTH and the main part's side padding shrinks so the longest
-   *  sublabel ("invalid rotation", 70 px at 10 px) still fits on one line. */
-  width?: number;
-  /** FORK (2026-11-14): a share of a flex row instead of a fixed width — the phone answer
-   *  row, where every button takes a share of one line. The main part grows by this
-   *  factor, as a plain button with the same `flex-grow` would, and the chevron
-   *  (ROW_SHARE_CHEVRON_WIDTH) is added to it. Ignored when `width` is set. */
-  rowShare?: number;
 }
 
-// Chevron segment widths: the default, the compact one used with a fixed `width`, and the
-// one used with `rowShare` (a touch target, so wider than the compact one).
 const CHEVRON_WIDTH = 28;
-const COMPACT_CHEVRON_WIDTH = 18;
-const ROW_SHARE_CHEVRON_WIDTH = 22;
 
 export function SplitButton({
   children,
@@ -47,11 +39,12 @@ export function SplitButton({
   menuItems = [],
   onChevronClick,
   chevronActive = false,
+  chevronContent,
+  chevronTitle = 'More scheduling options',
+  chevronDisabled = false,
   style,
   title,
   disabled = false,
-  width,
-  rowShare,
 }: SplitButtonProps) {
   const [menuOpen, setMenuOpen] = React.useState(false);
   const containerRef = React.useRef<HTMLDivElement>(null);
@@ -62,7 +55,7 @@ export function SplitButton({
       document.body.style.paddingBottom = '150px';
     } else {
       document.body.style.paddingBottom = '';
-      return; 
+      return;
     }
 
     const handleClickOutside = (e: MouseEvent) => {
@@ -85,33 +78,12 @@ export function SplitButton({
         ? styles.danger
         : styles.secondary;
 
-  const hoverBg =
-    variant === 'primary'
-      ? 'var(--rn-clr-button-primary-bg, #3b82f6)'
-      : 'var(--rn-clr-background-secondary)';
-
   const chevronBorderColor =
     style?.backgroundColor
       ? 'rgba(255,255,255,0.3)'
       : variant === 'primary'
       ? 'rgba(255,255,255,0.3)'
       : 'var(--rn-clr-border-primary)';
-
-  const shared = !width && rowShare !== undefined; // FORK (2026-11-14): see `rowShare`
-  const chevronWidth = width ? COMPACT_CHEVRON_WIDTH : shared ? ROW_SHARE_CHEVRON_WIDTH : CHEVRON_WIDTH;
-  const fixedMain: React.CSSProperties = width
-    ? { minWidth: 0, width: width - COMPACT_CHEVRON_WIDTH, paddingLeft: 3, paddingRight: 3, whiteSpace: 'nowrap' }
-    : shared
-      ? { minWidth: 0, width: 'auto', flex: '1 1 0', paddingLeft: 0, paddingRight: 0, whiteSpace: 'nowrap' }
-      : {};
-  // A share starts from the chevron plus 2 px: a plain button with `flex: n 1 0` and no
-  // padding cannot be narrower than its two 1 px borders, so its share starts from 2 px
-  // too, and the main part here ends up exactly as wide as that button.
-  const containerSize: React.CSSProperties = width
-    ? { width }
-    : shared
-      ? { flex: `${rowShare} 1 ${ROW_SHARE_CHEVRON_WIDTH + 2}px`, minWidth: 0 }
-      : {};
 
   // b01355e sync: upstream's buttons went flat (components/buttons/styles.ts lost hoverShadow
   // and defaultShadow): no lift and no shadow on hover, but a tint for a bordered button and a
@@ -128,7 +100,7 @@ export function SplitButton({
   };
 
   return (
-    <div ref={containerRef} style={{ position: 'relative', display: 'inline-flex', ...containerSize }}>
+    <div ref={containerRef} style={{ position: 'relative', display: 'inline-flex' }}>
       {/* Main button */}
       <button
         onClick={async () => { if (!disabled) await onClick(); }}
@@ -142,7 +114,6 @@ export function SplitButton({
           borderBottomRightRadius: 0,
           borderRight: 'none',
           ...style,
-          ...fixedMain,
         }}
         onMouseEnter={(e) => {
           if (!disabled) hoverOn(e.currentTarget);
@@ -152,35 +123,36 @@ export function SplitButton({
         {children}
       </button>
 
-      {/* Chevron toggle */}
+      {/* Side part: the chevron toggle, or what `chevronContent` puts there */}
       <button
-        onClick={() => (onChevronClick ? onChevronClick() : setMenuOpen((v) => !v))}
-        title="More scheduling options"
+        onClick={() => {
+          if (chevronDisabled) return;
+          if (onChevronClick) onChevronClick();
+          else setMenuOpen((v) => !v);
+        }}
+        disabled={chevronDisabled}
+        title={chevronTitle}
         style={{
           ...styles.base,
           ...variantStyles,
-          borderTopLeftRadius: 0,
-          borderBottomLeftRadius: 0,
-          borderLeft: `1px solid ${chevronBorderColor}`,
-          minWidth: 'unset',
-          width: `${chevronWidth}px`,
-          padding: '0 4px',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
           ...style,
           minWidth: 'unset',
-          width: `${chevronWidth}px`,
+          width: `${CHEVRON_WIDTH}px`,
           padding: '0 4px',
           borderTopLeftRadius: 0,
           borderBottomLeftRadius: 0,
           borderLeft: `1px solid ${chevronBorderColor}`,
-          ...(shared ? { flexShrink: 0 } : {}), // FORK (2026-11-14): keeps its width in a shared row
+          ...(chevronDisabled ? { opacity: 0.5, cursor: 'not-allowed' } : {}),
         }}
-        onMouseEnter={(e) => hoverOn(e.currentTarget)}
+        onMouseEnter={(e) => {
+          if (!chevronDisabled) hoverOn(e.currentTarget);
+        }}
         onMouseLeave={(e) => hoverOff(e.currentTarget)}
       >
-        <span style={{ fontSize: '10px', lineHeight: 1 }}>{chevronActive ? '▲' : '▼'}</span>
+        {chevronContent ?? <span style={{ fontSize: '10px', lineHeight: 1 }}>{chevronActive ? '▲' : '▼'}</span>}
       </button>
 
       {/* Dropdown menu */}

@@ -70,6 +70,8 @@ import {
   IsolatedQueueMode,
   queueInfoBarModeId,
   queueDistributionOnMobileId,
+  rotationWeekendId,
+  RotationWeekend,
   queueToolbarPriorityModeId,
   QueueInfoBarMode,
   QueueToolbarPriorityMode,
@@ -188,6 +190,7 @@ export interface IESettings {
   [isolatedQueueModeId]: IsolatedQueueMode;
   [queueInfoBarModeId]: QueueInfoBarMode;
   [queueDistributionOnMobileId]: boolean;
+  [rotationWeekendId]: RotationWeekend;
   [queueToolbarPriorityModeId]: QueueToolbarPriorityMode;
   [defaultVideoPlayerId]: DefaultVideoPlayer;
   [tidyAutoCaptionsId]: boolean;
@@ -302,6 +305,7 @@ export const IE_SETTINGS_DEFAULTS: IESettings = {
   [isolatedQueueModeId]: 'highlights',
   [queueInfoBarModeId]: 'allExceptMobile',
   [queueDistributionOnMobileId]: true,
+  [rotationWeekendId]: 'saturday-sunday',
   [queueToolbarPriorityModeId]: 'always',
   [defaultVideoPlayerId]: 'plugin',
   [tidyAutoCaptionsId]: true,
@@ -1013,6 +1017,22 @@ export const IE_SETTINGS_SCHEMA: Record<IESettingId, SettingSpec> = {
       { value: 'incRemOnly', label: 'Incremental Rems only' },
       { value: 'allExceptMobile', label: 'All items (Incremental Rems only on mobile)' },
       { value: 'off', label: 'Off' },
+    ],
+  },
+  // FORK (2026-11-21, owner request: "Add setting to choose what makes weekdays and
+  // weekends"): the days lib/rotation.ts reads as a Rotation's weekend.
+  [rotationWeekendId]: {
+    kind: 'dropdown',
+    group: 'scheduling',
+    title: 'Weekend Days',
+    description:
+      'Which two days a Rotation means by "weekends" (and "weekend days") — and so which ' +
+      'five it means by "weekdays" (or "working days"), as in "weekdays" or "last weekday of ' +
+      'the month". It changes the next date of the Rems whose Rotation says so, from their ' +
+      'next review on.',
+    options: [
+      { value: 'saturday-sunday', label: 'Saturday and Sunday' },
+      { value: 'friday-saturday', label: 'Friday and Saturday' },
     ],
   },
   // FORK (2026-11-21, owner request): the info bar's distribution, on a phone or tablet.

@@ -264,7 +264,7 @@ export const FORK_HIDDEN_IE_SETTINGS: ReadonlySet<string> = new Set([
   'display-weighted-shield',        // ditto
   'display-queue-toolbar-priority', // its only consumer is the denied toolbar widget
   'auto-focus-queue-dashboard',     // focuses Practiced Queues, which is denied
-  'remnote-environment',            // only fed the replaced "Open in New Tab" URL
+  'remnote-environment',            // www or beta for Open's new tab — only where the frame cannot see the site (open_editor_link_tag.ts)
   'hideCardPriorityTag',            // nothing writes CardPriority tags any more (engine off,
                                     // Dismiss writer gated); default is already 'hidden'
 ]);
@@ -364,6 +364,7 @@ export const FORK_IE_LAYOUT: ReadonlyArray<{
       'multiplier',
       'beta-first-review-interval',
       'beta-max-interval',
+      'rotation-weekend',
     ],
     blocks: [
       {
@@ -381,6 +382,11 @@ export const FORK_IE_LAYOUT: ReadonlyArray<{
           'beta-first-review-interval',
           'beta-max-interval',
         ],
+      },
+      {
+        // FORK (2026-11-21, owner request): which days a Rotation's "weekends" are.
+        heading: 'Rotation',
+        ids: ['rotation-weekend'],
       },
     ],
   },
@@ -734,8 +740,10 @@ const FORK_COMMAND_OVERRIDES: Record<
   'next-in-queue-alt': { name: 'Next Item in Queue (alt shortcut)' },
   // Flashcard priorities are disabled in this fork.
   'set-priority-light': { description: 'Instant popup to set an Incremental Rem\'s priority.' },
-  // Ctrl+Shift+I is Chrome's DevTools inspector.
-  'toggle-ignore-tag': { keyboardShortcut: 'ctrl+shift+g' },
+  // Ctrl+Shift+I is Chrome's DevTools inspector. FORK (2026-11-21): Ctrl+Shift+Y, which
+  // neither RemNote nor the fork binds — Ctrl+Shift+G, its key until then, opens the queue
+  // item in a new tab now ('open-incremental-editor-new-tab').
+  'toggle-ignore-tag': { keyboardShortcut: 'ctrl+shift+y' },
 };
 
 export function installForkGates(plugin: ReactRNPlugin) {

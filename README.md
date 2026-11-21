@@ -1,6 +1,6 @@
 # Mo's Incremental Everything
 
-> **This is a personal fork of [Incremental RemNote](https://github.com/bjsi/incremental-everything)** (formerly *Incremental Everything*) by Jamesb, Hugomarins and Jonathangimeno. All credit for the plugin itself — incremental reading, prioritization, scheduling, analytics, and everything else it does — belongs upstream; read their README and [documentation site](https://hugomarins.github.io/incremental-remnote/) first. This fork is **unlisted** on RemNote, tracks upstream (currently synced to upstream v1.0.249, commit `b01355e` of 2026-11-20; this fork is version 1.0.251), and layers the changes described below on top.
+> **This is a personal fork of [Incremental RemNote](https://github.com/bjsi/incremental-everything)** (formerly *Incremental Everything*) by Jamesb, Hugomarins and Jonathangimeno. All credit for the plugin itself — incremental reading, prioritization, scheduling, analytics, and everything else it does — belongs upstream; read their README and [documentation site](https://hugomarins.github.io/incremental-remnote/) first. This fork is **unlisted** on RemNote, tracks upstream (currently synced to upstream v1.0.249, commit `b01355e` of 2026-11-20; this fork is version 1.0.252), and layers the changes described below on top.
 
 This document only describes **what is different from upstream**. If a feature isn't mentioned here, it works exactly as in the original plugin.
 
@@ -12,14 +12,18 @@ Both appear as visible properties under every Incremental Rem.
 
 ### Rotation
 
-A plain-text scheduling override, written the way you would say it. Reviewing the Rem with **Next** then reschedules it by the rotation, bypassing the SRS scheduler entirely (an offset you pick with the chevron, below, wins for that one review). Leave it empty or write `Default` for normal scheduling — which is upstream's: the **Multiplier** scheduler by default (next interval = the item's current interval × 1.5) or the **Saturating Curve**, chosen in the settings window or per Rem in the Reschedule popup. A Rotation overrides either.
+A plain-text scheduling override, written the way you would say it. Reviewing the Rem with **Next** then reschedules it by the rotation, bypassing the SRS scheduler entirely (a date you pick with the Reschedule button, below, wins for that one review). Leave it empty or write `Default` for normal scheduling — which is upstream's: the **Multiplier** scheduler by default (next interval = the item's current interval × 1.5) or the **Saturating Curve**, chosen in the settings window or per Rem in the Reschedule popup. A Rotation overrides either.
 
 Two kinds of rotation:
 
-- **An interval, counted from the day of the review:** `10` (days), `10 days`, `3 weeks`, `4.5w`, `1 week 2 days`, `1 week and 2 days`, `a week and a day`, `1w2d`, `6 months`, `daily`, `weekly`, `fortnightly`, `monthly`, `yearly`, `every 3 days`. Whole days, months and years are counted on the calendar: `1 month` on 31 January lands on 28 February, and `7` lands on the same weekday at the same time of day even across a daylight-saving change. A fractional or mixed length (`1.5 months`, `2 weeks 1 month`) is a plain span of days.
+- **An interval, counted from the day of the review:** `10` (days), `10 days`, `3 weeks`, `4.5w`, `1 week 2 days`, `1 week and 2 days`, `a week and a day`, `1w2d`, `6 months`, `daily`, `once a day`, `weekly`, `fortnightly`, `monthly`, `yearly`, `every 3 days`. Whole days, months and years are counted on the calendar: `1 month` on 31 January lands on 28 February, and `7` lands on the same weekday at the same time of day even across a daylight-saving change. A fractional or mixed length (`1.5 months`, `2 weeks 1 month`) is a plain span of days.
 - **Days of the calendar** — the item comes back on the next such day after the review:
-  - a weekday or several: `sunday`, `every sunday`, `mon, wed, fri`, `monday to friday`, `weekdays`, `weekends`;
-  - every N weeks on a day: `every 2 weeks on monday`, `every other friday`, `fortnightly on monday`, `every second tuesday`;
+  - a weekday or several: `sunday`, `every sunday`, `mon, wed, fri`, `monday to friday`, `every weekday` (each one, Monday to Friday), `weekdays`, `weekends` (both days — Saturday *and* Sunday) — which two days are the weekend, Saturday and Sunday or Friday and Saturday, is the setting **Weekend Days** (Priority & Scheduling → Rotation); with Friday and Saturday, `weekdays`, `working days` and `last weekday of the month` mean Sunday to Thursday;
+  - every N weeks on a day: `every 2 weeks on monday`, `every 2 weeks on saturday`, `every other friday`, `fortnightly on monday`, `every second tuesday`;
+  - weekdays counted: `every 4 weekdays`, `every 2 weekdays`, `every other weekday`, `every 4 working days` — that many weekdays after the review, the weekend skipped (reviewed on a Wednesday, `every 4 weekdays` comes back the next Tuesday; on a Friday, the next Thursday);
+  - once a week on a weekday: `once a week on weekdays`, `once a fortnight on weekdays` — a week (or two) after the review, moved to the next weekday if that falls on the weekend (reviewed on a Wednesday, the next Wednesday; on a Saturday, the Monday nine days on). The same with days you name: `once a week on mon, wed, fri` (reviewed on a Saturday, the Monday nine days on), `once a fortnight on tue or thu`, `once a month on monday` (a month on, then the next Monday);
+  - a weekend is **both days** unless you write "once": `weekends`, `every weekend`, `on weekends`, `weekly on weekends` come back on Saturday *and* Sunday. For one day, name it (`saturday`) or say once — `once a week on weekends`, `once on a weekend`, `once a weekend`: the weekend's first day, so reviewed on a weekday the coming Saturday, and on a Saturday or Sunday the next Saturday;
+  - every other weekend: `every fortnight on the weekend`, `every 2 weeks on weekends`, `every other weekend`, `every 2 weekends` — both days of every second weekend, keeping its rhythm like `every 2 weeks on monday` (due and reviewed on Saturday 21 November: Sunday the 22nd, then Saturday 5 and Sunday 6 December); `once a fortnight on weekends` or `once every other weekend` for one day (Saturday 5 December);
   - a day of the month: `1st`, `every 1st of the month`, `1st and 15th`, `the 15`, `last day of the month`, `end of month` (a day the month does not have, like the 31st in April, means its last day);
   - a weekday of the month: `first saturday of the month`, `last friday`, `second tuesday`, `first and third monday`, `last weekday of the month`, `second last friday` (the one before the last; also `second to last`, `penultimate`);
   - every N months: `every 3 months on the 1st`, `quarterly on the 15th`, `every 2 months on the first monday` (a skip can be up to 520 weeks or 120 months);
@@ -32,10 +36,10 @@ A rotation lands on a calendar day: anything *between* zero and one day (`2 hour
 **`Rotation: 0` is allowed and means "always due".** Each review reschedules the item to today, which is already in the past, so it comes back in every future session until you change the rotation — it is a permanent always-in-the-queue marker, not a one-off repeat. It will not reappear within the *same* session, since the queue does not show an item twice in one sitting.
 
 - **Inheritance:** when a Rem is made incremental, it inherits the Rotation of its closest incremental ancestor. Set `Rotation: 1 week` on a project note, and every extract created under it rotates weekly.
-- The **Next** and **Open** buttons show the time until the rotation date in their sublabel (e.g. `7 days`), and Next's tooltip says how the rotation was understood (`Rotation: every 2 weeks on Mon`).
-- **A rotation that cannot be read is said so, never guessed at.** A typo (`evry sunday`, `2 weeks on mnday`) turns Next and Open amber with `invalid rotation`, the chip under the document's title shows it in red, and reviews fall back to the normal scheduler until you fix it. The same goes for a comma between digits that could mean two things: `1,000 days` is a thousand days and `1,5 weeks` one and a half weeks, but `1,15` on its own is refused — write `1st and 15th`, or `1.15`.
+- The **Next** button shows the time until the rotation date under its word (e.g. `7 days`), and its tooltip says how the rotation was understood (`Rotation: every 2 weeks on Mon`).
+- **A rotation that cannot be read is said so, never guessed at.** A typo (`evry sunday`, `2 weeks on mnday`) turns Next amber with `invalid rotation` (and Open's outline amber), the chip under the document's title shows it in red, and reviews fall back to the normal scheduler until you fix it. The same goes for a comma between digits that could mean two things: `1,000 days` is a thousand days and `1,5 weeks` one and a half weeks, but `1,15` on its own is refused — write `1st and 15th`, or `1.15`. Nor is a word quietly dropped: "once" with several days in each week, month or year and nothing to make them one — `Weekdays once`, `once on mon and fri`, `once a month on the 1st and 15th` — is not understood either; write `weekdays` for every weekday, or `once a week on weekdays` for one a week. In the chip a long rotation that is not understood is shortened; the whole of it is in the property and in the tooltip.
 
-**The 📚 Inc Rems chip** under a document's title shows, when the document is itself an Incremental Rem, its facts on one line: its priority (in its colour), the rotation in words (`🔁 every 2 weeks on Mon`), when it is next due (`next Mon 23 Nov (in 9 days)`, or `due now`), and its reviews and the time spent on them (`2 reps, 0.6 min`). Hover a fact for more — the rotation's tooltip says on which day a review today would land.
+**The 📚 Inc Rems chip** under a document's title shows, when the document is itself an Incremental Rem, its facts on one line: its priority (in its colour), the rotation in words (`🔁 every 2 weeks on Mon`), when it is next due (`next Mon 23 Nov (in 9 days)`, or `due now`), and its reviews and the time spent on them (`2 reps, 0.6 min`). Hover a fact for more — the rotation's tooltip says on which day a review today would land. The chip comes first under the title, above other plugins' widgets there such as Remzot's on-page menu: RemNote draws those in the order the plugins register them, and this plugin registers the chip before anything else when it starts. (Remzot, which can still start first, moves its menu below the chip itself.)
 
 ### First Added
 
@@ -43,29 +47,30 @@ A date property recording the day the Rem was first made incremental in this kno
 
 ## The queue review bar
 
-The answer-button row is rebuilt into seven buttons:
+The answer-button row is rebuilt into eight buttons, each an icon over its word:
 
-**Previous · Next · Open · 🔄 · Dismiss · ⚙️ Options · Skip**
+**Previous · Next · Open ↗ · Reschedule · Another · Dismiss · Options · Skip**
 
-Previous, Next, Open, Skip and Dismiss share one width (Dismiss's), chevrons included; 🔄 is narrower, and ⚙️ Options widens while its row is open. Under **Next** and **Open** you see when the item will next be due if you press it — just the time, e.g. `5 days` or `11.4 months`. While an action runs the whole row greys out, so a double press cannot fire twice.
+Each button is as wide as its word. Under **Next** you see when the item will next be due if you press it — just the time, e.g. `5 days` or `11.4 months`. While an action runs the whole row greys out, so a double press cannot fire twice. Where upstream has the same action (Reschedule, Dismiss, the new tab, the Options panel's tools), the icon is upstream's, so the two plugins read alike.
 
-**On a phone** the same seven buttons are icons with no words, on one line: **←** Previous, **→** Next (with the time until the next repetition under it), **↗** Open, **🔄**, **⊗** Dismiss, **⚙️** Options and **⏭** Skip — same colours, same ▼ chevrons. The Options row shows each tool's emoji alone (🗓️ Reschedule, ⚡ Change Priority, 📝 Review Note, 📎 Web-Clipper URL, ℹ️ Help), the offset picker's Apply button shows the action's icon and the amount (e.g. **→ 3 weeks**), and the already-reviewed row reads ← · the status · ↗ · →.
+**On a phone** the same eight buttons show their icons alone, on one line — the words are in each button's tooltip, and **Next** keeps the time under its arrow. The Options panel shows its tools' icons alone, the date picker's three buttons say just **Next**, **Open** and **Skip**, and the already-reviewed row reads ← · the status · Open · →. A phone has no new-tab part: RemNote's app has no tabs to open.
 
 - **Previous** steps back to the last card. Going back to something you just reviewed shows it in the *already-reviewed* state described below. Going back to one you skipped and pressing Next records an ordinary review — upstream would delete the item's previous review in that case.
 - **Next** (blue outline) — record a review, advance. The review is saved **before** the queue moves on, so if the save fails the item stays on screen with a message. Upstream has since made its own Next move on at once and save in the background; this fork keeps the save-first order for Next, Open, Skip-with-offset and the offset picker.
-- **Open** (green outline; its keyboard command keeps the name *Open Editor*) — records the review **and opens the Rem in-app** (no browser tab), so you can process it immediately. Scheduling happens before navigation, so the review is never lost.
-- **🔄 Another item** — sets this Incremental Rem aside for the rest of the session (no review, no reschedule — it stays due) and **immediately shows a different due Incremental Rem in its place**. Press it again for another. Which one comes is the queue's own choice for its next Incremental Rem: by priority, most overdue first among equals, with your **Sorting Criteria → randomness** applied exactly as the queue applies it (at 0 you always get the strict next one; at 20%, about one press in five draws a priority-weighted pick from the whole due list instead). Skip leaves the same way, but what follows is whatever RemNote already lined up next, usually a flashcard; 🔄 gives you another Incremental Rem now. Keyboard priority changes (`Ctrl+Opt+↑/↓`) and **Copy Rem ID** (`Ctrl+Opt+I`) act on the Incremental Rem 🔄 brought in, not on the one set aside.
+- **Open** (green outline; its keyboard command keeps the name *Open Editor*) — records the review **and opens the Rem in RemNote**, so you can process it immediately. Scheduling happens before navigation, so the review is never lost. Its **↗** part (on a computer; `Ctrl+Shift+G` from the keyboard) does the same but opens the Rem in a **new browser tab**, so the queue carries on in this one: the review is recorded and the queue moves on, as with Next. An `(OpenLink)` item opens its link(s) instead, as Open does.
+- **Reschedule** — opens the date picker under the row (see *Custom scheduling* below).
+- **Another** (it was 🔄) — sets this Incremental Rem aside for the rest of the session (no review, no reschedule — it stays due) and **immediately shows a different due Incremental Rem in its place**. Press it again for another. Which one comes is the queue's own choice for its next Incremental Rem: by priority, most overdue first among equals, with your **Sorting Criteria → randomness** applied exactly as the queue applies it (at 0 you always get the strict next one; at 20%, about one press in five draws a priority-weighted pick from the whole due list instead). Skip leaves the same way, but what follows is whatever RemNote already lined up next, usually a flashcard; Another gives you another Incremental Rem now. Keyboard priority changes (`Ctrl+Opt+↑/↓`) and **Copy Rem ID** (`Ctrl+Opt+I`) act on the Incremental Rem Another brought in, not on the one set aside.
 - **Dismiss** (red outline) — dismisses the item, recording the review that is ending.
-- **⚙️ Options** toggles a second row holding the power-user tools: Reschedule, Change Priority, Review Note, the Web-Clipper URL button (when the item has one), and Help. Review with Timer, Scroll to Highlight / Bookmark and Read point join the row only when their subsystems are switched on (see *Options, off by default* and *Slimmed down* below).
+- **Options** toggles a second row holding the power-user tools: Change Priority, Review Note, the Web-Clipper URL button (when the item has one), and Help. Review with Timer, Scroll to Highlight / Bookmark and Read point join the row only when their subsystems are switched on (see *Options, off by default* and *Slimmed down* below). Reschedule is no longer here — it has its own button — but `Ctrl+J` still opens upstream's Reschedule popup.
 - **Skip** (purple outline, last in the row) — advances **without recording a review or rescheduling** (the item stays due).
 
-### Custom scheduling: the chevron offset picker
+### Custom scheduling: the Reschedule button
 
-**Next**, **Open** and **Skip** are split buttons. Pressing the **▼ chevron** opens a picker row beneath the buttons: a −/+ stepper with a typeable number, a **Days / Weeks / Months** toggle (months are calendar-aware), a live preview of the landing date, and one Apply button that reads back your choice (e.g. *"Next in 3 weeks"*). Enter applies, Escape closes.
+**Reschedule** opens a picker row beneath the buttons: a −/+ stepper with a typeable number, a **Days / Weeks / Months** toggle (months are calendar-aware) and a live preview of the landing date — and under them three buttons that read back your choice: **Next in 3 weeks** records a review with that date, **Open, next in 3 weeks** does the same and opens the Rem, and **Skip to 3 weeks** moves the date with **no** review recorded. Enter in the number field is *Next*; Escape closes. (Until version 1.0.252 each of Next, Open and Skip had a ▼ that opened the picker for its own action.)
 
-The chosen offset does whatever its button does: **Next** records a review at that offset, **Open** does the same and opens the editor, **Skip** reschedules with **no** review recorded. A review recorded this way is a normal review — with its review time — only the landing date is yours.
+A review recorded this way is a normal review — with its review time — only the landing date is yours.
 
-A picked offset is a **one-off**. On the Multiplier scheduler the item keeps growing from the interval it already had, so *Next in 3 weeks* does not turn a 5-day item into a 3-week one — upstream's Reschedule popup is the place to set a new base interval. A Skip-with-offset likewise moves only the date and leaves the item's rhythm alone.
+A picked date is a **one-off**. On the Multiplier scheduler the item keeps growing from the interval it already had, so *Next in 3 weeks* does not turn a 5-day item into a 3-week one — upstream's Reschedule popup is the place to set a new base interval. A Skip-with-offset likewise moves only the date and leaves the item's rhythm alone.
 
 ### `(OpenLink)` titles
 
@@ -78,9 +83,10 @@ This needs **popups allowed for RemNote** in your browser, especially with more 
 | Shortcut | Action |
 |---|---|
 | `Ctrl+G` | The full **Open** flow from the keyboard, including `(OpenLink)` handling (omnibar: "Incremental: Open Editor") |
+| `Ctrl+Shift+G` | **Open in a new tab** — Open's ↗ part from the keyboard: records the review, moves the queue on and opens the Rem in a new browser tab — its link(s) for an `(OpenLink)` title (omnibar: "Incremental: Open Editor in a New Tab"). It needs pop-ups allowed for RemNote, as `(OpenLink)` does |
 | `Opt+T` | Next item in queue (alternate binding, same as upstream's `Cmd/Ctrl+Right`) |
 | `Opt+B` | Skip — advance without recording a review |
-| `Opt+R` | 🔄 Another item — show a different due Incremental Rem now, no review |
+| `Opt+R` | **Another** item — show a different due Incremental Rem now, no review |
 | `Ctrl+E` | **Edit Item in Queue** — opens the **✎ Edit** panel over the Incremental Rem on the queue screen; the same key (also while typing in the panel), ✓ Done or Esc closes it. Outside the queue it does nothing, but it does take `Ctrl+E` there (on a Mac, end-of-line in text fields). To use another key, or none, change it in RemNote → Settings → Keyboard Shortcuts → **Plugins** ("Incremental: Edit Item in Queue"), as for every shortcut in this table. A bare `E`, RemNote's *Edit Flashcard Now* key, cannot be used: a plugin's single-letter shortcut would also take the letter from everything you type |
 | `Ctrl+P` | **Preview Item** — the Incremental Rem on the queue screen (or the focused Rem) in a popup where it can be edited; the same key, or Esc, closes it. On Windows and Linux Ctrl+P is RemNote's *Search All Notes*: rebind one of the two |
 | `Opt+X` | **Toggle Incremental** — make the Rem (or the selected Rems) incremental, or dismiss it if it already is. A selected piece of text becomes an extract. In the queue, with nothing selected, it acts on the item on screen |
@@ -91,7 +97,7 @@ On a flashcard these keys leave the card alone — even when its Rem is itself a
 
 A dismissal from the keyboard (Opt+X, or the omnibar's Dismiss Rem) and upstream's **Reschedule** now work as they do upstream since v1.0.164: the queue moves on at once and the change is written in the background a moment later. If that write fails, a dialog says which Rem was not saved. For that moment the queue's keys (Next, Skip, Another Item, Open) ignore a press, so a quick second key cannot land on the item you just left.
 
-Two upstream defaults collided with Chrome DevTools, which matters when RemNote runs in a browser tab, and were moved: **Review in Editor** `Ctrl+Shift+J` → `Ctrl+Shift+E` (a command that is off by default here now, see below), and **Toggle Ignore Tag** `Ctrl+Shift+I` → `Ctrl+Shift+G`.
+Two upstream defaults collided with Chrome DevTools, which matters when RemNote runs in a browser tab, and were moved: **Review in Editor** `Ctrl+Shift+J` → `Ctrl+Shift+E` (a command that is off by default here now, see below), and **Toggle Ignore Tag** `Ctrl+Shift+I` → `Ctrl+Shift+Y` (it was `Ctrl+Shift+G` until version 1.0.252, which now opens the queue item in a new tab).
 
 ## Queue behaviour
 
@@ -103,9 +109,9 @@ Two upstream defaults collided with Chrome DevTools, which matters when RemNote 
 - The notes sidebar **never opens on its own**. The footer under the item (type + child/descendant/flashcard counts) ends with a small **✎ Edit** button (see *Writing into an item*).
 - Clicking the breadcrumb row, the footer, the info bar, the priority chip, the isolated card or the margin around the item leaves keyboard focus with RemNote, so the queue's shortcuts keep working after the click. The isolated card's text can still be selected and copied. A review note you left unfinished reopens with its item without taking the keyboard; click into it to type.
 - An Incremental Rem's review time counts from the moment it appears on screen, not from when the queue lined it up (which is while you are still on the card before it).
-- If the plugin restarts while you are in the queue (an update), or you reload the page there, the session carries on: items you have already seen are not served again, a 🔄 swap stays, and a document's queue stays that document's — its counter, and only its Incremental Rems.
+- If the plugin restarts while you are in the queue (an update), or you reload the page there, the session carries on: items you have already seen are not served again, an Another swap stays, and a document's queue stays that document's — its counter, and only its Incremental Rems.
 - Leaving the queue by navigating away (**Open**, a link, a document) ends its session as closing it does. When you come back, nothing the queue had lined up before is mixed into the new session, and no Incremental Rem is shown twice in it.
-- **Skipping quickly** (Skip, `Opt+B`, 🔄) does not run the queue dry: it keeps a few Incremental Rems ready and refills them as soon as they run out, so they keep coming however fast you go, and a queue with no flashcards left does not end while some are still due.
+- **Skipping quickly** (Skip, `Opt+B`, Another) does not run the queue dry: it keeps a few Incremental Rems ready and refills them as soon as they run out, so they keep coming however fast you go, and a queue with no flashcards left does not end while some are still due.
 - A queue in which **only Incremental Rems are due** used to stop on RemNote's "finished" screen. Upstream's fix for that is in: after a brief flash of that screen the first Incremental Rem appears.
 - A document's **Practice All** and **Practice in Order** show only the Incremental Rems that are due, as the normal queue does; upstream shows every Incremental Rem in the document there. Its flashcards are RemNote's business — Practice All still shows them all.
 - **Scrolling a long item from the keyboard:** the arrow keys do not scroll an item (or a flashcard) taller than the screen — RemNote never gives its scroll area keyboard focus, and plugins have no way to. Click into the text and use **Page Up / Page Down** (`fn+↑` / `fn+↓` on a Mac).
@@ -127,11 +133,11 @@ One exception, where the queue view stays editable and RemNote's queue keys ther
 
 An Incremental Rem whose next review is in the future still appears in the queue — it is never silently skipped — but with a different, deliberately harmless set of buttons:
 
-**Previous · ✓ Already reviewed, next in 4 days · Tue, Aug 18 · Open · Next**
+**Previous · ✓ Already reviewed, next in 4 days · Tue, Aug 18 · Open ↗ · Next**
 
 You'll see this in two situations: you pressed **Previous** to go back to something you just reviewed, or you met an item that was reviewed on another device after this queue session started (the item list is built once, at the start).
 
-**None of these buttons changes the item's schedule.** *Next* simply moves on, *Previous* steps back, and *Open* takes you to the Rem without recording a review — which is why Previous and Next look identical here. The keyboard behaves the same way: `Opt+T` / `Cmd/Ctrl+→` only move on, `Ctrl+G` opens the Rem like the row's *Open*, and `Opt+X` and `Opt+R` do nothing here (Opt+R says why). The row offers no way to re-review, reschedule or dismiss the item; the point is that "already done" is visible and safe to click through. If you do mean to dismiss it, the omnibar's **"Incremental: Dismiss Rem"** still works — without recording a second review.
+**None of these buttons changes the item's schedule.** *Next* simply moves on, *Previous* steps back, and *Open* takes you to the Rem without recording a review (its **↗** opens the Rem in a new tab and moves on, also without a review — as `Ctrl+Shift+G` does on this row) — which is why Previous and Next look identical here. The keyboard behaves the same way: `Opt+T` / `Cmd/Ctrl+→` only move on, `Ctrl+G` opens the Rem like the row's *Open*, and `Opt+X` and `Opt+R` do nothing here (Opt+R says why). The row offers no way to re-review, reschedule or dismiss the item; the point is that "already done" is visible and safe to click through. If you do mean to dismiss it, the omnibar's **"Incremental: Dismiss Rem"** still works — without recording a second review.
 
 You should only meet this row when you went back, or when another device reviewed the item. An item you have just reviewed is not handed to RemNote a second time, and if RemNote shows it again right after its review all the same, the queue moves on by itself. Should that ever happen, **"Incremental: Copy Queue Diagnostics"** copies what the queue did in the last minutes.
 
@@ -186,10 +192,10 @@ When several due items share a priority, the **most overdue comes first** (both 
 ## Intentionally different / removed
 
 - Upstream's green **🎯 Target Incremental Rem** boxed read-only queue view is replaced by the editable document view described above.
-- Upstream's "Open Editor in New Tab" button is replaced by the in-app **Open** button.
-- Upstream redesigned its answer bar (v1.0.235–240: icon buttons, a compact bar under 520 px). This fork keeps its own rows; they share upstream's newer, flatter button style (no shadows, slightly shorter).
-- Upstream's drag gesture on **Next** (drag up to repeat tomorrow, drag down to repeat today) is gone; the chevron offset picker replaces it. Upstream's dashed "P Edit" hint (press P for RemNote's pop-up previewer) is not shown either.
-- Upstream's `×1.5` / `curve` scheduler chip on the Next button is not shown; Next and Open show only the time until the next review.
+- Upstream's **New Tab** button is folded into **Open**: its ↗ part opens the Rem in a new browser tab — but, unlike upstream's, it also records the review and moves the queue on, as Open does.
+- Upstream redesigned its answer bar (v1.0.235–240: icon buttons, a compact bar under 520 px). This fork keeps its own rows but follows that look: upstream's line icons over one-word labels and its flatter button style (no shadows, slightly shorter) — with the icons alone on a phone (told by the device, not by the pane's width).
+- Upstream's drag gesture on **Next** (drag up to repeat tomorrow, drag down to repeat today) is gone; the Reschedule button's date picker replaces it. Upstream's dashed "P Edit" hint (press P for RemNote's pop-up previewer) is not shown either.
+- Upstream's `×1.5` / `curve` scheduler chip on the Next button is not shown; Next shows only the time until the next review.
 - Upstream's **← Back to isolated view** button, which floated over every item shown in context, is removed. Items still start in the isolated card according to *Use Isolated Card View in Queue for* (highlights, by default), and the card's **View in Context** still switches to the full view — there is just no way back for that item.
 - Upstream's spoiler protection (**Hold Back Spoiler IncRems**, which holds an Incremental Rem back while one of its own flashcards is due) is **off** by default here — upstream ships it on. Switch it on under General → Queue.
 - The translated READMEs (ES, PT-BR) are removed in this fork; see upstream for translations.
@@ -245,7 +251,7 @@ Every command this plugin registers is prefixed **`Incremental: `** in the omnib
 - Remove Parent / Remove Grandparent → Remove Parent / Grandparent from Card
 - Open Sorting Criteria → Open Queue Sorting Criteria
 
-Fork-only commands: **Toggle Incremental (Make / Dismiss)**, **Edit Item in Queue**, **Another Item in Queue**, **Skip Item in Queue**, **Next Item in Queue (alternate)**, **Open Editor**, **Preview Item**, and **Copy Queue Diagnostics** (the queue's recent decisions, for a bug report).
+Fork-only commands: **Toggle Incremental (Make / Dismiss)**, **Edit Item in Queue**, **Another Item in Queue**, **Skip Item in Queue**, **Next Item in Queue (alternate)**, **Open Editor**, **Open Editor in a New Tab**, **Preview Item**, and **Copy Queue Diagnostics** (the queue's recent decisions, for a bug report).
 
 Quick codes are unchanged.
 

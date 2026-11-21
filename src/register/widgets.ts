@@ -141,6 +141,28 @@ const EXTRACT_EDITOR_POPUPS_CSS = `
   }
 `;
 
+/**
+ * FORK (2026-11-22, owner request): the chip under a document's title (`inc_rem_counter`), on its
+ * own and called FIRST in onActivate (widgets/index.tsx), right after the fork gates.
+ *
+ * RemNote draws the widgets under a title in the order they were registered, across all plugins:
+ * its widget manager appends to the location's list on every registration and nothing sorts it
+ * (RemNote 1.30). Registered among the other widgets, about 1.7 s into the start (after the
+ * powerups, the settings and the listeners), the chip came below Remzot's on-page menu on a
+ * Zotero item that is also an Incremental Rem. Registered first, it came first on every real page
+ * refresh in the test (by 16 ms to 3.3 s: Remzot's own start takes 1.5–3.5 s while RemNote is still
+ * loading), but not when both plugins were started into an already-loaded page, as after an update.
+ * Remzot then moves its own menu behind the chip (its `lib/menuOrder.ts`, the same day), within
+ * about a second.
+ *
+ * It also hosts a local video's player (components/LocalVideoEditorPlayer).
+ */
+export function registerIncRemCounterWidget(plugin: ReactRNPlugin) {
+  return plugin.app.registerWidget('inc_rem_counter', WidgetLocation.DocumentBelowTitle, {
+    dimensions: { height: 'auto', width: '100%' },
+  });
+}
+
 export async function registerWidgets(plugin: ReactRNPlugin) {
   const masteryDrillEnabled = await getIESetting(plugin, enableMasteryDrillId);
 
@@ -455,11 +477,10 @@ export async function registerWidgets(plugin: ReactRNPlugin) {
     dimensions: { height: 'auto', width: 'auto' },
   });
 
-  // Register incremental rem counter widget below document title. It also
-  // hosts a local video's player (components/LocalVideoEditorPlayer).
-  plugin.app.registerWidget('inc_rem_counter', WidgetLocation.DocumentBelowTitle, {
-    dimensions: { height: 'auto', width: '100%' },
-  });
+  // FORK (2026-11-22, owner request): the incremental rem counter widget below the document
+  // title is registered first thing in onActivate instead (registerIncRemCounterWidget, above
+  // this function). Registering it here as well would draw it twice: RemNote adds a widget to
+  // its location's list on every registration.
 
   // Register incremental rem list popup
   plugin.app.registerWidget('inc_rem_list', WidgetLocation.Popup, {
