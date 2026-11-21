@@ -141,6 +141,10 @@ export const defaultCardPriorityId = 'defaultCardPriority';
 // priority distribution) is shown.
 export const queueInfoBarModeId = 'queue-info-bar-mode';
 export type QueueInfoBarMode = 'all' | 'incRemOnly' | 'allExceptMobile' | 'off';
+// FORK (2026-11-21, owner: "In mobile, add an option to hide the priority distribution shown
+// at the bottom"): whether that bar draws its priority distribution on a mobile device
+// (iOS/Android — the info bar's own test for its mobile option).
+export const queueDistributionOnMobileId = 'queue-distribution-on-mobile';
 // FORK (Deviation 14): where the queue toolbar's P-chip is shown. Replaces
 // upstream's boolean `display-queue-toolbar-priority`, whose widget the fork
 // denies in favour of its own (widgets/queue_priority_chip.tsx).

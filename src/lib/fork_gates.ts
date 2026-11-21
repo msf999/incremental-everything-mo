@@ -310,6 +310,7 @@ export const FORK_IE_LAYOUT: ReadonlyArray<{
     group: 'general',
     ids: [
       'queue-info-bar-mode',
+      'queue-distribution-on-mobile',
       'queue-toolbar-priority-mode',
       'collapse-queue-top-bar',
       'isolated-queue-view-mode',
@@ -325,6 +326,7 @@ export const FORK_IE_LAYOUT: ReadonlyArray<{
         heading: 'Queue',
         ids: [
           'queue-info-bar-mode',
+          'queue-distribution-on-mobile',
           'queue-toolbar-priority-mode',
           'collapse-queue-top-bar',
           'isolated-queue-view-mode',

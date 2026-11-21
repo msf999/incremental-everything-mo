@@ -1,6 +1,6 @@
 # Mo's Incremental Everything
 
-> **This is a personal fork of [Incremental RemNote](https://github.com/bjsi/incremental-everything)** (formerly *Incremental Everything*) by Jamesb, Hugomarins and Jonathangimeno. All credit for the plugin itself — incremental reading, prioritization, scheduling, analytics, and everything else it does — belongs upstream; read their README and [documentation site](https://hugomarins.github.io/incremental-remnote/) first. This fork is **unlisted** on RemNote, tracks upstream (currently synced to upstream v1.0.249, commit `b01355e` of 2026-11-20; this fork is version 1.0.250), and layers the changes described below on top.
+> **This is a personal fork of [Incremental RemNote](https://github.com/bjsi/incremental-everything)** (formerly *Incremental Everything*) by Jamesb, Hugomarins and Jonathangimeno. All credit for the plugin itself — incremental reading, prioritization, scheduling, analytics, and everything else it does — belongs upstream; read their README and [documentation site](https://hugomarins.github.io/incremental-remnote/) first. This fork is **unlisted** on RemNote, tracks upstream (currently synced to upstream v1.0.249, commit `b01355e` of 2026-11-20; this fork is version 1.0.251), and layers the changes described below on top.
 
 This document only describes **what is different from upstream**. If a feature isn't mentioned here, it works exactly as in the original plugin.
 
@@ -146,6 +146,7 @@ Band widths are proportional to their counts, so the shape of your backlog reads
 After the distribution the bar shows the item's own repetitions and review time. Priority is not repeated here — it lives in the chip at the top of the queue (below).
 
 Control it under **General → Queue → Queue Info Bar**: all items / Incremental Rems only / all items but Incremental Rems only on mobile (the default) / off.
+On a phone or tablet the distribution can be left out, keeping only the repetitions and time: **General → Queue → Priority Distribution on Mobile** (on by default).
 
 ### The queue counter
 
@@ -169,14 +170,14 @@ Everything here works in RemNote's **Compact** and **Beautiful** queue variants.
 
 ### On the phone
 
-In RemNote's phone app the queue body stayed white for many Incremental Rems. The cause is RemNote's: the document page it draws for a plugin fails for a **Document** on a phone (while drawing its Share button) and is left empty. What follows applies **only in RemNote's phone app** (and its tablet app, if that identifies itself as RemNote's app) — desktop, the web app and iPad browsers are unchanged. It was checked in Chrome made to show RemNote's phone layout; a real phone has yet to confirm it, so each part can still be switched off on its own in `src/lib/mobile_experiments.ts` (the code is marked `MOBILE-EXPERIMENT`).
+In RemNote's phone app the queue body stayed white for many Incremental Rems. The cause is RemNote's: the document page it draws for a plugin fails for a **Document** on a phone (while drawing its Share button) and is left empty. What follows applies **only in RemNote's phone app** (and its tablet app, if that identifies itself as RemNote's app) — desktop, the web app and iPad browsers are unchanged. The outline view, the one-line footer and the icon rows have been seen working on an iPhone; the parts added after that (the page clean-up and the smaller top bar) so far only in Chrome made to show RemNote's phone layout. Each part can be switched off on its own in `src/lib/mobile_experiments.ts` (the code is marked `MOBILE-EXPERIMENT`).
 
-- **A Document is drawn as RemNote's own outline, under its name.** In place of the document page the queue body shows the Document's name and, below it, RemNote's outline of its Rems — real formatting, editable. What it leaves out is the table of properties RemNote lists under a title (Priority, Next Rep Date, a tag's properties…). A long name keeps to three lines until you tap it. Anything that is not a Document keeps RemNote's page, and so does a Document that is a PDF, a web link, a video or an audio recording: RemNote's page works for those.
-- **The answer buttons are icons on one line** (see *The queue review bar*), which leaves the item most of the screen.
+- **A Document is drawn as RemNote's own outline, under its name.** In place of the document page the queue body shows the Document's name and, right below it, RemNote's outline of its Rems — real formatting, editable. What it leaves out is the table of properties RemNote lists under a title (Priority, Next Rep Date, a tag's properties…). A long name keeps to three lines until you tap it. Anything that is not a Document keeps RemNote's page, and so does a Document that is a PDF, a web link, a video or an audio recording: RemNote's page works for those.
+- **The breadcrumb looks as it does on desktop** — the parent documents with their icons, on one line, with no box and no rule under it. Where RemNote draws its own page (an Extract, a PDF…), RemNote's phone page header ("‹ Tag(s)", or ☰ and a breadcrumb) is hidden so this breadcrumb shows instead; with it goes RemNote's bottom tab bar (home, search, +, calendar, cards), which that page used to bring up over the answer area. A tag's "Properties · Templates · View Configuration" line wraps instead of being cut off at the right edge.
+- **A smaller queue top bar** (Beautiful queue): its two rows take 54 px instead of 68, with smaller buttons and a 14 px card counter. Nothing is removed from it.
+- **The answer buttons are icons on one line** (see *The queue review bar*), which leaves the item most of the screen. Under them, the info bar's priority distribution can be switched off for phones and tablets — **General → Queue → Priority Distribution on Mobile** — leaving only the repetitions and review time.
 - **The footer is one line** — "Document • Incremental Rem" — with no statistics, and with **✎ Edit**.
-- **≡**, at the start of the breadcrumb row, swaps RemNote's view for a plain-text outline that the plugin draws itself (≡ again goes back). A dashed box at its top lists what the plugin can see about the Rem. Over RemNote's document page this button is hidden by RemNote's own page header; over the outline it is not.
 - The queue body and the answer buttons carry their own layout and fallback colours, because RemNote's stylesheet does not reach the plugin in the phone app (without the colours, grey text and icons are black in dark mode).
-- If RemNote leaves its view empty, or never shows it, a small label starting "IE check:" says so at the view's top right after a second and a half. A white body with no label means RemNote created no view at all.
 
 ### Deterministic ordering among equal priorities
 

@@ -1,29 +1,31 @@
 // lib/mobile_experiments.ts
-// MOBILE-EXPERIMENT. FORK-ONLY. Phone-only changes to the queue body, each switchable on
-// its own. Checked in Chrome's emulation of RemNote's phone layout (2026-11-14); the real
-// phone is the owner's to confirm, which is why they are still called experiments.
+// MOBILE-EXPERIMENT. FORK-ONLY. Phone-only changes to the queue, each switchable on its own.
 //
 // The problem (owner's screenshots of 2026-08-21 and 2026-11-14): in RemNote's phone app
-// the queue body stays white for some Incremental Rems. The queue body is RemNote's own
+// the queue body stayed white for some Incremental Rems. The queue body is RemNote's own
 // document page, which RemNote draws in an overlay it lays over the plugin's frame (the
 // SDK's DocumentViewer). On a phone that page throws for a Document ("No QueryClient
 // set", from its Share / Publish popover), and RemNote leaves the overlay empty. M7 draws
 // a Document with RemNote's hierarchy tree instead, which does not use that page.
 // CLAUDE.md Deviation 17 has the rest.
 //
-// Every change for this problem:
+// Seen working on the owner's iPhone (RemNote-IOS 1.30.2) on 2026-11-21: M1, M2 and M7. The
+// phone test's own tools — the ≡ plain-text view (M4) and its facts box and the "IE check"
+// labels on an empty overlay (M5) — were removed that day; M3 (a delayed document request),
+// M6 (forcing the overlay visible) and M4's ↻ Redraw button had gone on 2026-11-14. M8 and
+// M9 (2026-11-21, from the same screenshots) are checked only in Chrome's emulation of
+// RemNote's phone layout so far.
+//
+// Every change here:
 //   - runs only in RemNote's phone and tablet apps (`isMobileApp`), so desktop and the
 //     web app are untouched;
 //   - can be switched off on its own in MOBILE_EXPERIMENTS;
 //   - carries the tag MOBILE-EXPERIMENT.
-// M3 (a delayed document request), M6 (forcing the overlay visible) and M4's ↻ Redraw
-// button did not help and were removed on 2026-11-14.
 // To switch them all off: set every flag in MOBILE_EXPERIMENTS to false. To remove the
-// code: delete this file, components/MobileTextOutline.tsx and
-// components/MobileDocumentTree.tsx, then run `tsc` and remove what it flags — each
-// flagged line belongs to a block marked MOBILE-EXPERIMENT (an import, a statement, a JSX
-// element or a style spread; the tag is on its first line) — and repeat until `tsc` is
-// back to its baseline and `grep -rn MOBILE-EXPERIMENT src/` finds nothing.
+// code: delete this file and components/MobileDocumentTree.tsx, then run `tsc` and remove
+// what it flags — each flagged line belongs to a block marked MOBILE-EXPERIMENT (an import,
+// a statement, a JSX element or a style spread; the tag is on its first line) — and repeat
+// until `tsc` is back to its baseline and `grep -rn MOBILE-EXPERIMENT src/` finds nothing.
 
 import { RNPlugin } from '@remnote/plugin-sdk';
 
@@ -38,23 +40,11 @@ export const MOBILE_EXPERIMENTS = {
    */
   inlineLayout: true,
   /**
-   * M2 — a one-line footer on phones: "Document • Incremental Rem" and nothing else. No
+   * M2 — a one-line footer on phones: "Document • Incremental Rem" and ✎ Edit. No
    * statistics pass (two or three bridge calls per descendant while RemNote is drawing
-   * the document), and no "✎ Open in sidebar" button: the notes sidebar is a full-screen
-   * sheet there, and it draws RemNote's document page, which stays white for a Document.
+   * the document).
    */
   compactFooter: true,
-  /**
-   * M4 — a ≡ button at the start of the breadcrumb row: it shows a plain-text outline the
-   * plugin draws itself, in place of RemNote's view.
-   */
-  textButton: true,
-  /**
-   * M5 — diagnostics: a small label on RemNote's overlay when RemNote left it empty or
-   * never showed it (nothing while it draws normally), and a few facts about the rem at
-   * the top of the ≡ text view.
-   */
-  diagnostics: true,
   /**
    * M7 — a Document is drawn with RemNote's hierarchy tree (the SDK's
    * RemHierarchyEditorTree) under a title line the plugin draws, instead of RemNote's
@@ -62,6 +52,23 @@ export const MOBILE_EXPERIMENTS = {
    * Document keeps the document page, as on desktop.
    */
   documentsAsTree: true,
+  /**
+   * M8 — RemNote's document page in the queue, cleaned up for a phone (2026-11-21, owner's
+   * screenshots; "make the breadcrumbs follow how they look on desktop"): RemNote's phone page
+   * header ("‹ 📁 Tag(s)", or ☰ and a breadcrumb) is hidden, so the plugin's own breadcrumb
+   * shows, as on desktop; a tag's "3 Properties · 0 Templates · View Configuration" row may
+   * wrap instead of being cut at the right edge; and RemNote's bottom tab bar, which that page
+   * brings up, is hidden while it is in the queue — it covered the info bar.
+   */
+  queuePageCleanup: true,
+  /**
+   * M9 — a smaller queue top bar on phones (2026-11-21, owner: "the upper bar that shows cards
+   * etc is too big"): RemNote's Beautiful-queue header from 68 to 54 px — its title row 48 →
+   * 36 px with the action buttons at 36 px, its progress row 24 → 20 px — and the card counter
+   * at 14 px instead of 16. Nothing is removed. Only the Beautiful queue's header; RemNote's
+   * Compact queue is untouched.
+   */
+  compactTopBar: true,
 };
 
 /**
@@ -103,47 +110,60 @@ export const MOBILE_TREE_CLASS = 'ie-mobile-tree';
 
 const C = MOBILE_DOCVIEW_CLASS;
 
-// M5: a label for the two states in which RemNote's overlay shows nothing. Both rules have
-// the same specificity, (0,1,1) — `:where()` around the class — so when both match, the
-// last one wins. A label waits 1.5 s before showing: an ordinary load passes through both
-// states for a moment. No label and a white body means RemNote created no overlay. An
-// overlay RemNote is retiring (after ≡, or when the item changes) holds 'unmounted-div'
-// for about a second before it is removed; it gets no label. RemNote's Beautiful queue
-// animates a leaving card with an `inert` clone, which gets no label either.
-const PROBLEM_LABEL_CSS = `
-.${C}::after {
-  position: absolute; top: 6px; right: 6px; z-index: 2147483647;
-  white-space: nowrap; pointer-events: none; visibility: visible;
-  font: 600 10px/1.35 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  color: #ffffff; padding: 2px 6px; border-radius: 4px;
-  animation: ie-mobile-docview-late 0s linear 1.5s backwards;
-}
-:where(.${C})[style*="visibility: hidden"]::after { content: 'IE check: RemNote never showed this view'; background: #1d4ed8; }
-:where(.${C}):empty::after { content: 'IE check: view EMPTY, RemNote stopped drawing'; background: #b91c1c; }
-:where(.${C}):has(> .unmounted-div)::after { display: none; }
-[inert] .${C}::after { display: none; }
-@keyframes ie-mobile-docview-late { from { visibility: hidden; } }
-`;
-
-// An overlay RemNote is retiring (after ≡ or a 🔄 swap) keeps its inline
-// pointer-events: all for about a second; without this, the first taps on the ≡ Text
-// view or on the next overlay land on that invisible element and do nothing.
+// An overlay RemNote is retiring (after a 🔄 swap, or when the item changes) keeps its
+// inline pointer-events: all for about a second; without this, the first taps on the next
+// overlay land on that invisible element and do nothing.
 const RETIRING_OVERLAY_CSS = `.${C}:has(> .unmounted-div) { pointer-events: none !important; }`;
 
 // M7: RemNote sizes the tree's overlay to the plugin's placeholder and lets what does not
 // fit spill out of it; this makes the overlay scroll instead, and keeps the scroll from
-// moving the queue page behind it.
-const TREE_SCROLL_CSS = `.${MOBILE_TREE_CLASS} { overflow-x: hidden !important; overflow-y: auto !important; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }`;
+// moving the queue page behind it. 2026-11-21 (owner's iPhone screenshots: the outline ran
+// about one line past the card, over the footer — not reproduced in Chrome's emulation):
+// `clip-path` and `isolation` clip whatever the overlay holds to its own box, including
+// layers WebKit composites on its own; `-webkit-overflow-scrolling: touch`, a no-op since
+// iOS 13, is gone. And the tree's first row — RemNote's empty "add a Rem at the top" row,
+// 32 px — is hidden: it was the gap between the title and the outline.
+const TREE_CSS = `
+.${MOBILE_TREE_CLASS} { overflow-x: hidden !important; overflow-y: auto !important; overscroll-behavior: contain; clip-path: inset(0); isolation: isolate; }
+.${MOBILE_TREE_CLASS} .rn-add-rem-button--top { display: none !important; }
+`;
+
+// M8: RemNote's document page in the queue's overlay (every queue overlay carries the class
+// ie-queue-docview, lib/queue_docview.ts). Selectors from RemNote 1.30: the phone page header
+// is `.rn-page-header-mobile`, drawn `position: fixed` and pinned by the widget wrapper's
+// transform to the top of the plugin's frame — over its breadcrumb row; the tag row is
+// `[data-cy="tag-configure-options-collapse-button"]`, a flex row of `whitespace-nowrap`
+// pieces; the tab bar is the `#below-toolbar-portal` child holding the "Go home" button.
+const QUEUE_PAGE_CSS = `
+.ie-queue-docview .rn-page-header-mobile { display: none !important; }
+.ie-queue-docview [data-cy="tag-configure-options-collapse-button"] { flex-wrap: wrap !important; row-gap: 2px; }
+body:has(.ie-queue-docview) #below-toolbar-portal > div:has(button[data-test="Go home"]) { display: none !important; }
+`;
+
+// M9: RemNote's Beautiful-queue header on a phone (RemNote 1.30: a 68 px box holding
+// `.queue-beautiful-chrome`, whose first row — 48 px — has the queue's name and
+// `.queue-beautiful-chrome-actions`, 44 px buttons, and whose second row — 24 px, pulled up
+// 4 px — has the progress bar and `.queue-beautiful-card-counter-phone__count`). `zoom` scales
+// the action buttons' layout too, so the row really is narrower. An empty 44 px action slot
+// (RemNote keeps one for a toolbar widget that the phone does not draw) is collapsed.
+const COMPACT_TOP_BAR_CSS = `
+div:has(> .queue-beautiful-chrome) { height: 54px !important; min-height: 54px !important; }
+.queue-beautiful-chrome > :first-child { height: 36px !important; }
+.queue-beautiful-chrome-actions { zoom: 0.82; }
+.queue-beautiful-chrome-actions .grid.h-11.w-11:empty { display: none !important; }
+.queue-beautiful-chrome > :nth-child(2) { height: 20px !important; margin-top: -2px !important; }
+.queue-beautiful-card-counter-phone__count { font-size: 14px !important; line-height: 20px !important; }
+`;
 
 /** Registered by the index widget at startup; does nothing outside the phone app. */
 export async function registerMobileExperimentCss(plugin: RNPlugin): Promise<void> {
   const parts: string[] = [];
-  if (mobileExperiment('diagnostics')) parts.push(PROBLEM_LABEL_CSS);
   if (tagMobileDocumentOverlay()) parts.push(RETIRING_OVERLAY_CSS);
-  if (mobileExperiment('documentsAsTree')) parts.push(TREE_SCROLL_CSS);
+  if (mobileExperiment('documentsAsTree')) parts.push(TREE_CSS);
+  if (mobileExperiment('queuePageCleanup')) parts.push(QUEUE_PAGE_CSS);
+  if (mobileExperiment('compactTopBar')) parts.push(COMPACT_TOP_BAR_CSS);
   if (parts.length > 0) await plugin.app.registerCSS('ie-mobile-docview', parts.join('\n'));
 }
 
 /** The queue's document view is tagged only when a rule above can use the tag. */
-export const tagMobileDocumentOverlay = (): boolean =>
-  mobileExperiment('diagnostics') || mobileExperiment('textButton') || mobileExperiment('documentsAsTree');
+export const tagMobileDocumentOverlay = (): boolean => mobileExperiment('documentsAsTree');

@@ -38,6 +38,7 @@ import {
 } from '../components/QueueDistribution';
 import {
   queueInfoBarModeId,
+  queueDistributionOnMobileId,
   isMobileDeviceKey,
   allIncrementalRemKey,
 } from '../lib/consts';
@@ -59,6 +60,8 @@ import { useIncRemOnScreen } from '../lib/queue_screen'; // FORK (2026-10-11)
 function QueueInfoBar() {
   const plugin = usePlugin();
   const mode = useIESetting(queueInfoBarModeId);
+  // FORK (2026-11-21, owner request): the distribution can be left out on a mobile device.
+  const distributionOnMobile = useIESetting(queueDistributionOnMobileId);
   // 10297b3 sync: one colour per priority across the plugin (upstream's colour map). A hook —
   // it stays above the early returns.
   const colorScale = usePriorityColorScale();
@@ -162,6 +165,7 @@ function QueueInfoBar() {
     false;
 
   const shouldShow = shouldShowQueueInfoBar(mode, false, isMobile);
+  const showDistribution = !isMobile || distributionOnMobile !== false;
 
   // While a plugin (IncRem) item is on screen its own bar is drawn by
   // answer_buttons — bail so the two never stack. Note it is about the QUEUE ITEM,
@@ -275,14 +279,14 @@ function QueueInfoBar() {
       <div style={getQueueInfoBarStyle(priorityColor)}>
         {/* The card's band is ringed in the bar — for a card, that is its
             document's priority, the same value the toolbar chip shows. */}
-        <QueueDistribution highlightPriority={pri && !pri.unreadable ? pri.priority : null} />
+        {showDistribution && <QueueDistribution highlightPriority={pri && !pri.unreadable ? pri.priority : null} />}
         {/* FORK (Deviation 14): the priority pill, its percentile and the
             own/↖ document badge used to sit here. They moved to the queue
             toolbar's P-chip (widgets/queue_priority_chip.tsx), which shows
             "P50 (92.5%)" and explains the source and the percentile on hover —
             one place for priority instead of two. The resolution is still done
             here, to colour the bar's left border and ring the band above. */}
-        <span style={{ color: 'var(--rn-clr-content-tertiary)' }}>|</span>
+        {showDistribution && <span style={{ color: 'var(--rn-clr-content-tertiary)' }}>|</span>}
         <span>
           <strong>{info.reps}</strong> Reps, <strong>{info.totalMinutes}</strong> min
         </span>

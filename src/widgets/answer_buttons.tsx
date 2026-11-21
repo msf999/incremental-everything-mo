@@ -88,6 +88,7 @@ import {
   priorityCalcScopeRemIdsKey,
   incremReviewStartTimeKey,
   queueInfoBarModeId,
+  queueDistributionOnMobileId,
   isMobileDeviceKey,
   queueSlotSwapKey, // FORK (Deviation 16)
   QueueSlotSwap,
@@ -200,6 +201,10 @@ export function AnswerButtons() {
     useTrackerPlugin(async (rp) => !!(await rp.storage.getSession<boolean>(isMobileDeviceKey)), []) ??
     false;
   const showInfoBar = shouldShowQueueInfoBar(infoBarMode, true, isMobileDevice);
+  // FORK (2026-11-21, owner request): the bar's priority distribution can be left out on a
+  // mobile device (setting "Priority Distribution on Mobile"); the reps and time stay.
+  const distributionOnMobile = useIESetting(queueDistributionOnMobileId);
+  const showDistribution = !isMobileDevice || distributionOnMobile !== false;
 
   // FORK (2026-08-14, bug-hunt #29): these trackers feed ONLY buttons behind
   // FORK_FEATURES flags that are false, so every card paid for reads whose
@@ -1515,9 +1520,11 @@ export function AnswerButtons() {
               from the queue's top counter. */}
           {/* No ringed band when the priority is unreadable — ringing band 5
               would assert a position on the scale that nothing supports. */}
-          <QueueDistribution
-            highlightPriority={priorityUnreadable ? null : incRemInfo.priority}
-          />
+          {showDistribution && (
+            <QueueDistribution
+              highlightPriority={priorityUnreadable ? null : incRemInfo.priority}
+            />
+          )}
           {/* FORK (Deviation 14): the priority pill, its KB/Doc percentiles and
               the ⟳ stale-doc-percentile hint used to sit here. They moved to the
               queue toolbar's P-chip (widgets/queue_priority_chip.tsx), which
@@ -1584,15 +1591,18 @@ export function AnswerButtons() {
             )}
           </div>
 
-          {/* Separator before Weighted/Reps — hidden when it has wrapped to a new line */}
-          <span
-            ref={statsSepRef}
-            style={{
-              color: 'var(--rn-clr-content-tertiary)',
-              opacity: statsSepVisible ? 1 : 0,
-              pointerEvents: 'none',
-            }}
-          >|</span>
+          {/* Separator before Weighted/Reps — hidden when it has wrapped to a new line, and
+              left out with the distribution (nothing before it to separate). */}
+          {showDistribution && (
+            <span
+              ref={statsSepRef}
+              style={{
+                color: 'var(--rn-clr-content-tertiary)',
+                opacity: statsSepVisible ? 1 : 0,
+                pointerEvents: 'none',
+              }}
+            >|</span>
+          )}
 
           {/* Right side: Weighted Shield + Reps — wraps together as a unit */}
           <div ref={statsContainerRef} style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>

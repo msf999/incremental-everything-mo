@@ -69,6 +69,7 @@ import {
   isolatedQueueModeId,
   IsolatedQueueMode,
   queueInfoBarModeId,
+  queueDistributionOnMobileId,
   queueToolbarPriorityModeId,
   QueueInfoBarMode,
   QueueToolbarPriorityMode,
@@ -186,6 +187,7 @@ export interface IESettings {
   [displayQueueToolbarPriorityId]: boolean;
   [isolatedQueueModeId]: IsolatedQueueMode;
   [queueInfoBarModeId]: QueueInfoBarMode;
+  [queueDistributionOnMobileId]: boolean;
   [queueToolbarPriorityModeId]: QueueToolbarPriorityMode;
   [defaultVideoPlayerId]: DefaultVideoPlayer;
   [tidyAutoCaptionsId]: boolean;
@@ -299,6 +301,7 @@ export const IE_SETTINGS_DEFAULTS: IESettings = {
   [displayQueueToolbarPriorityId]: true,
   [isolatedQueueModeId]: 'highlights',
   [queueInfoBarModeId]: 'allExceptMobile',
+  [queueDistributionOnMobileId]: true,
   [queueToolbarPriorityModeId]: 'always',
   [defaultVideoPlayerId]: 'plugin',
   [tidyAutoCaptionsId]: true,
@@ -1011,6 +1014,16 @@ export const IE_SETTINGS_SCHEMA: Record<IESettingId, SettingSpec> = {
       { value: 'allExceptMobile', label: 'All items (Incremental Rems only on mobile)' },
       { value: 'off', label: 'Off' },
     ],
+  },
+  // FORK (2026-11-21, owner request): the info bar's distribution, on a phone or tablet.
+  [queueDistributionOnMobileId]: {
+    kind: 'boolean',
+    group: 'queue',
+    title: 'Priority Distribution on Mobile',
+    description:
+      'The coloured strip in the queue info bar that counts the due Incremental Rems in each ' +
+      'priority band. Switch it off to keep only the repetitions and review time there on a ' +
+      'phone or tablet (iOS or Android). On a computer the strip always shows.',
   },
 
   [isolatedQueueModeId]: {

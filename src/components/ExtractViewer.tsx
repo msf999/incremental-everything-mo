@@ -1,8 +1,7 @@
 // components/ExtractViewer.tsx
 // UPDATED: Added filtering for powerup slots (Incremental and CardPriority)
 
-import React, { useState, useEffect } from 'react';
-import { useRef } from 'react'; // MOBILE-EXPERIMENT (M4 only)
+import React, { useState, useEffect, useRef } from 'react';
 import { PluginRem, RNPlugin, DocumentViewer, RichText, BuiltInPowerupCodes, RichTextElementRemInterface, useTrackerPlugin } from '@remnote/plugin-sdk';
 import { powerupCode, allCardPriorityInfoKey, extractEditorTargetKey, extractEditorRequestKey, extractEditorRequestAckKey, incRemPreviewOpenKey, INC_REM_PREVIEW_FRESH_MS } from '../lib/consts';
 import type { ExtractEditorRequest, IncRemPreviewOpen } from '../lib/consts';
@@ -19,19 +18,18 @@ import { queueDocviewClassName } from '../lib/queue_docview'; // FORK (2026-11-1
 import { closeExtractEditor, ExtractEditorTarget, openExtractEditor } from '../lib/extract_editor';
 import { resolveRemTextForBreadcrumb } from '../lib/richTextRemRefs';
 import { FORK_FEATURES } from '../lib/fork_gates';
-import { MobileTextOutline } from './MobileTextOutline'; // MOBILE-EXPERIMENT M4
 import { MobileDocumentTree } from './MobileDocumentTree'; // MOBILE-EXPERIMENT M7
 
 // MOBILE-EXPERIMENT (lib/mobile_experiments.ts): all false outside RemNote's phone and
 // tablet apps, so on desktop every branch below that reads them renders as before.
 const M1_INLINE_LAYOUT = mobileExperiment('inlineLayout');
 const M2_COMPACT_FOOTER = mobileExperiment('compactFooter');
-const M4_TEXT_BUTTON = mobileExperiment('textButton');
-const M5_FACTS = mobileExperiment('diagnostics');
 const M7_DOCUMENT_TREE = mobileExperiment('documentsAsTree');
-// M4/M7 mount and unmount RemNote's overlay themselves; DOC_LIFECYCLE routes every such
-// change through `shownDoc` (see below). With both off, the viewer renders as on desktop.
-const DOC_LIFECYCLE = M4_TEXT_BUTTON || M7_DOCUMENT_TREE;
+// M7 mounts and unmounts RemNote's overlay itself; DOC_LIFECYCLE routes every such change
+// through `shownDoc` (see below). Off, the viewer renders as on desktop. (The ≡ plain-text
+// view, M4, and its facts box, M5, were the phone test's tools; removed 2026-11-21, once the
+// owner's iPhone showed M7 working.)
+const DOC_LIFECYCLE = M7_DOCUMENT_TREE;
 // The SDK only sends an unmount for an overlay once RemNote has answered its create
 // call; unmount it sooner and RemNote's overlay stays with no owner. A mounted overlay is
 // therefore kept for at least this long before anything replaces or removes it.
@@ -42,7 +40,7 @@ const MIN_OVERLAY_LIFETIME_MS = 1000;
 //    the rems this view has shown, see there. `isMobileApp`, not `isPhone` (2026-11-15, review):
 //    it is the test that takes the ✎ sidebar button away (M2), and a view that cannot be typed
 //    into must never be one without that button — which is what RemNote's tablet app got;
-//  - MOBILE-EXPERIMENT M4/M5/M7: the phone's diagnostics and overlay rules (MOBILE_DOCVIEW_CLASS).
+//  - MOBILE-EXPERIMENT M7: the phone's overlay rules (MOBILE_DOCVIEW_CLASS).
 const overlayClassProps = (turn: number) => ({
   className: queueDocviewClassName(turn, !isMobileApp) + (tagMobileDocumentOverlay() ? ` ${MOBILE_DOCVIEW_CLASS}` : ''),
 });
@@ -57,8 +55,13 @@ const LEARNING_SOURCE_POWERUPS = ['f', 'vi', 'b', 'au', 'ssa', 'sslo'];
 // min-height matter most: without them its grid row grows with the overlay RemNote sizes
 // from it, and the breadcrumb row is 0 px tall while it loads, so the overlay is placed
 // at the very top of the frame.
+// 2026-11-21: the root fills the queue container's content box (100%) instead of 100vh —
+// the container is 100vh with 8 px of padding, so 100vh ran 8 px past the frame and cut the
+// footer (the ✎ Edit button lost its bottom edge). And the breadcrumb row has no rule under
+// it, as on desktop, where the row's Tailwind `border-b` draws nothing (owner: "make the
+// breadcrumbs follow how they look on desktop").
 const M1_STYLES: Record<string, React.CSSProperties> = {
-  root: { gridTemplateColumns: 'minmax(0, 1fr)' },
+  root: { gridTemplateColumns: 'minmax(0, 1fr)', height: '100%' },
   crumbRow: {
     height: 40,
     display: 'flex',
@@ -68,16 +71,12 @@ const M1_STYLES: Record<string, React.CSSProperties> = {
     padding: '0 16px',
     boxSizing: 'border-box',
     flexShrink: 0,
-    borderBottom: '1px solid rgba(127, 127, 127, 0.25)',
   },
   section: { overflow: 'hidden', minHeight: 0, minWidth: 0, position: 'relative' },
   footer: { padding: '12px 16px', flexShrink: 0, borderTop: '1px solid rgba(127, 127, 127, 0.25)', fontSize: 12, lineHeight: '16px' },
   footerRow: { display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' },
 };
 
-// MOBILE-EXPERIMENT M4: the ≡ button (an icon, no words); `pressed` is the ≡ text view
-// being open. Unpressed text colour comes from M4_COLOUR_CSS (class ie-m4-fg), not from an
-// inline style.
 // The footer's ✎ Edit toggle: blue outline, and filled blue with
 // white text while on — the pressed state is unmistakable.
 const footerButtonStyle = (pressed: boolean): React.CSSProperties => ({
@@ -94,24 +93,9 @@ const footerButtonStyle = (pressed: boolean): React.CSSProperties => ({
   whiteSpace: 'nowrap',
 });
 
-const m4ButtonStyle = (pressed: boolean): React.CSSProperties => ({
-  flexShrink: 0,
-  minHeight: 30,
-  minWidth: 34,
-  padding: '4px 8px',
-  fontSize: 16,
-  fontWeight: 600,
-  lineHeight: '18px',
-  borderRadius: 6,
-  border: `1px solid ${pressed ? '#3b82f6' : 'rgba(127, 127, 127, 0.5)'}`,
-  backgroundColor: pressed ? '#3b82f6' : 'transparent',
-  ...(pressed ? { color: '#ffffff' } : {}),
-  cursor: 'pointer',
-  whiteSpace: 'nowrap',
-});
-// MOBILE-EXPERIMENT M4/M7: readable text in both themes in a frame without RemNote's CSS
-// (the ≡ button and text view, the tree's title line) — the SDK puts `dark` or `light` on
-// this frame's body.
+// MOBILE-EXPERIMENT M7: readable text in both themes in a frame without RemNote's CSS
+// (the tree's title line, the phone's footer) — the SDK puts `dark` or `light` on this
+// frame's body. The class names are older than the ≡ view they were made for (M4, removed).
 const M4_COLOUR_CSS =
   '.ie-m4-fg{color:#111827}body.dark .ie-m4-fg{color:#e5e7eb}' +
   '.ie-m4-dim{color:#64748b}body.dark .ie-m4-dim{color:#94a3b8}';
@@ -228,12 +212,9 @@ export function ExtractViewer({ rem, plugin, topRightClearance = 0 }: ExtractVie
     if (!editingHere) void toggleEditor();
   }, [editRequest?.nonce, rem._id]);
 
-  // MOBILE-EXPERIMENT M4/M7: whether the ≡ text view is open, and which of RemNote's
-  // views draws this rem. Each is recorded WITH the rem it belongs to and derived per
-  // render, never reset by an effect: the 🔄 swap changes `rem` in place. On desktop none
-  // of this changes anything.
-  const [textViewRemId, setTextViewRemId] = useState<string | null>(null);
-  const textView = textViewRemId === rem._id;
+  // MOBILE-EXPERIMENT M7: which of RemNote's views draws this rem. Recorded WITH the rem it
+  // belongs to and derived per render, never reset by an effect: the 🔄 swap changes `rem`
+  // in place. On desktop none of this changes anything.
   const [viewFact, setViewFact] = useState<{ remId: string; kind: 'page' | 'tree' } | null>(null);
   useEffect(() => {
     if (!M7_DOCUMENT_TREE) return;
@@ -270,16 +251,8 @@ export function ExtractViewer({ rem, plugin, topRightClearance = 0 }: ExtractVie
   }
   const docTurn = docTurnRef.current.turn;
 
-  // Taps on ≡ less than a second apart are ignored (a double tap is one request).
-  const lastM4TapAtRef = useRef(0);
-  const toggleTextView = () => {
-    if (Date.now() - lastM4TapAtRef.current < 1000) return;
-    lastM4TapAtRef.current = Date.now();
-    setTextViewRemId(textView ? null : rem._id);
-  };
-
   // The view of RemNote's actually rendered (DOC_LIFECYCLE only). Every change — the
-  // first mount, ≡, the notes sidebar, a 🔄 swap — goes through here, and a view younger
+  // first mount, the ✎ Edit panel or the preview popup, a 🔄 swap — goes through here, and a view younger
   // than MIN_OVERLAY_LIFETIME_MS is kept until it is old enough. That is what prevents an
   // orphan: the SDK sends no unmount for an overlay RemNote has not yet confirmed, and
   // such an overlay then stays on screen, invisible-but-tappable, for the rest of the item
@@ -291,7 +264,7 @@ export function ExtractViewer({ rem, plugin, topRightClearance = 0 }: ExtractVie
     mountedAt: number;
   } | null>(null);
   const wantedDoc =
-    DOC_LIFECYCLE && !editingHere && !previewOpenHere && !textView && viewKind
+    DOC_LIFECYCLE && !editingHere && !previewOpenHere && viewKind
       ? { key: `${rem._id}:${viewKind}`, remId: rem._id, kind: viewKind }
       : null;
   useEffect(() => {
@@ -532,8 +505,9 @@ export function ExtractViewer({ rem, plugin, topRightClearance = 0 }: ExtractVie
     >
       {/* Breadcrumb Section. FORK (2026-10-11): the ancestors, with RemNote's folder and
           document icons — components/QueueBreadcrumb.tsx, which shows nothing until they are
-          read, so the row no longer hides itself while loading. MOBILE-EXPERIMENT M4: the
-          row also carries the ≡ button. */}
+          read, so the row no longer hides itself while loading. On a phone RemNote's own page
+          header would cover it wherever RemNote draws its document page; a host rule hides
+          that header in the queue (lib/mobile_experiments.ts, 2026-11-21). */}
       <div
         className="breadcrumb-section px-4 border-b border-gray-200 dark:border-gray-700 flex-shrink-0 h-10 flex items-center overflow-x-auto"
         {...keepFocusWithRemNote} // FORK (2026-10-11)
@@ -542,24 +516,7 @@ export function ExtractViewer({ rem, plugin, topRightClearance = 0 }: ExtractVie
           ...(topRightClearance > 0 ? { paddingRight: topRightClearance } : {}), // FORK (2026-10-11)
         }}
       >
-        {DOC_LIFECYCLE && <style>{M4_COLOUR_CSS}</style> /* MOBILE-EXPERIMENT M4/M7 */}
-        {M4_TEXT_BUTTON && (
-          // MOBILE-EXPERIMENT M4. In the phone app RemNote's page header covers this row
-          // whenever RemNote's document page is drawn (not over its tree, M7). The click
-          // reaches the row's keepFocusWithRemNote, which hands keyboard focus back after
-          // a tap (2026-10-11, review, reproduced on desktop: a stopPropagation here kept
-          // it in the plugin).
-          <button
-            className="ie-m4-fg"
-            type="button"
-            title={textView ? 'Back to RemNote’s view' : 'Show this Rem as plain text, drawn by the plugin'}
-            aria-pressed={textView}
-            style={{ ...m4ButtonStyle(textView), marginRight: 10 }}
-            onClick={() => toggleTextView()}
-          >
-            ≡
-          </button>
-        )}
+        {DOC_LIFECYCLE && <style>{M4_COLOUR_CSS}</style> /* MOBILE-EXPERIMENT M7 */}
         <QueueBreadcrumb rem={rem} plugin={plugin} />
       </div>
 
@@ -568,12 +525,12 @@ export function ExtractViewer({ rem, plugin, topRightClearance = 0 }: ExtractVie
       <div
         ref={sectionRef} // FORK (b01355e sync): the editor panel is laid over this rectangle
         className="document-viewer-section overflow-hidden"
-        style={M1_INLINE_LAYOUT || DOC_LIFECYCLE ? M1_STYLES.section : undefined} // MOBILE-EXPERIMENT M1 (and M4/M7: the ≡ view and the tree's column need a bounded section)
+        style={M1_INLINE_LAYOUT || DOC_LIFECYCLE ? M1_STYLES.section : undefined} // MOBILE-EXPERIMENT M1 (and M7: the tree's column needs a bounded section)
       >
         {DOC_LIFECYCLE ? (
-          // MOBILE-EXPERIMENT M4/M7: the view RemNote was asked for (see shownDoc) — its
-          // tree under a title line for a Document, its document page otherwise — else the
-          // notes hint or the plugin's own ≡ text view.
+          // MOBILE-EXPERIMENT M7: the view RemNote was asked for (see shownDoc) — its tree
+          // under a title line for a Document, its document page otherwise — else the hint
+          // for the ✎ Edit panel or the preview popup.
           shownDoc ? (
             shownDoc.kind === 'tree' ? (
               <MobileDocumentTree key={shownDoc.key} remId={shownDoc.remId} />
@@ -590,8 +547,6 @@ export function ExtractViewer({ rem, plugin, topRightClearance = 0 }: ExtractVie
             editHint
           ) : previewOpenHere ? (
             previewHint
-          ) : textView ? (
-            <MobileTextOutline rem={rem} plugin={plugin} showFacts={M5_FACTS} view={viewKind} />
           ) : null
         ) : editingHere ? (
           editHint
