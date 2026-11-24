@@ -79,6 +79,25 @@ const PHONE_ICON_BUTTON: React.CSSProperties = {
 };
 /** A main-row button on a computer: its width follows its word (the base button's is 88 px). */
 const DESKTOP_BUTTON: React.CSSProperties = { minWidth: 64, padding: '4px 10px', gap: 2 };
+// FORK (2026-11-24, owner request: "another should be in the middle, maybe make the items on the
+// right of it only icons"): the main row is three parts — Previous, Next, Open | Another |
+// Reschedule, Dismiss, Options, Skip — and the two sides share the row's width equally, so
+// Another stands in the middle whenever each side fits in its half (otherwise it moves aside
+// just enough, and below that the right side wraps under, as the whole row used to). On a
+// computer the buttons right of Another show their icon alone, a little larger; their name
+// starts their tooltip, which is kept to one line so that the hover tip fits in this frame.
+const DESKTOP_ICON_BUTTON: React.CSSProperties = { minWidth: 0, width: 48, padding: 0, gap: 0 };
+const SIDE_ICON_SIZE = 20;
+const rowSide = (side: 'left' | 'right'): React.CSSProperties =>
+  isPhone
+    ? { flex: '1 1 0', minWidth: 0, display: 'flex', gap: '4px', alignItems: 'stretch' }
+    : {
+        flex: '1 1 0',
+        display: 'flex',
+        gap: '8px',
+        alignItems: 'center',
+        justifyContent: side === 'left' ? 'flex-end' : 'flex-start',
+      };
 
 const OFFSET_UNITS: { unit: OffsetUnit; label: string }[] = [
   { unit: 'days', label: 'Days' },
@@ -1021,6 +1040,8 @@ export function AnswerButtons() {
       {/* Single row of buttons */}
       {!isProcessed && (
       <div style={buttonRowStyle}>
+        {/* FORK (2026-11-24): left of Another — see rowSide. */}
+        <div style={rowSide('left')}>
         <Button
           variant="secondary"
           disabled={isBusy}
@@ -1101,21 +1122,13 @@ export function AnswerButtons() {
             {face('Open', <OpenIcon size={ICON_SIZE} />)}
           </SplitButton>
         )}
-
-        {/* FORK (2026-11-21, owner request: "make rescheduling its own button"): opens the
-            date picker below — the three ▼ of Next, Open and Skip in one button. */}
-        <Button
-          variant={offsetRowOpen ? 'primary' : 'secondary'}
-          onClick={() => setOffsetRowOpen((open) => !open)}
-          title="Reschedule: choose a date, then record the review with it (Next), also open the Rem (Open), or move the date without a review (Skip)"
-          style={isPhone ? phoneShare() : DESKTOP_BUTTON}
-        >
-          {face('Reschedule', <RescheduleIcon size={ICON_SIZE} />)}
-        </Button>
+        </div>
 
         {/* FORK (Deviation 16, 2026-10-10): 🔄 another item — set this Incremental Rem
             aside for the session and show a different due one in this same queue slot,
-            right away: no review, no reschedule, no detour through the flashcards. */}
+            right away: no review, no reschedule, no detour through the flashcards.
+            FORK (2026-11-24): in the middle of the row (rowSide); on a phone a fixed width
+            between two sides of equal width. */}
         <Button
           variant="secondary"
           disabled={isBusy}
@@ -1133,10 +1146,24 @@ export function AnswerButtons() {
               }
             }
           })}
-          style={isPhone ? phoneShare() : DESKTOP_BUTTON}
+          style={isPhone ? { ...phoneShare(), flex: '0 0 44px' } : DESKTOP_BUTTON}
         >
           {/* FORK (2026-11-21): a line icon and a word, like the rest of the row (it was the 🔄 emoji alone). */}
           {face('Another', <AnotherIcon size={ICON_SIZE} />)}
+        </Button>
+
+        {/* FORK (2026-11-24): right of Another — icons alone on a computer too (rowSide). */}
+        <div style={rowSide('right')}>
+        {/* FORK (2026-11-21, owner request: "make rescheduling its own button"): opens the
+            date picker below — the three ▼ of Next, Open and Skip in one button.
+            FORK (2026-11-24): right of Another (it was left of it). */}
+        <Button
+          variant={offsetRowOpen ? 'primary' : 'secondary'}
+          onClick={() => setOffsetRowOpen((open) => !open)}
+          title="Reschedule: pick a date for Next, Open or Skip"
+          style={isPhone ? phoneShare() : DESKTOP_ICON_BUTTON}
+        >
+          <RescheduleIcon size={SIDE_ICON_SIZE} />
         </Button>
 
         <Button
@@ -1189,19 +1216,19 @@ export function AnswerButtons() {
             ]);
             console.log('[Dismiss] Both operations settled');
           })}
-          title="Dismiss (or Opt+X twice — the same key makes a Rem incremental): permanently finish this item by removing its Incremental power-up"
-          style={isPhone ? phoneShare() : DESKTOP_BUTTON}
+          title="Dismiss (Opt+X twice): finish this item for good"
+          style={isPhone ? phoneShare() : DESKTOP_ICON_BUTTON}
         >
-          {face('Dismiss', <DismissIcon size={ICON_SIZE} />)}
+          <DismissIcon size={SIDE_ICON_SIZE} />
         </Button>
 
         <Button
           onClick={() => setShowAdvancedOptions(!showAdvancedOptions)}
           variant={showAdvancedOptions ? "primary" : "secondary"}
-          title="Options: change the priority, add a review note, help"
-          style={isPhone ? phoneShare() : DESKTOP_BUTTON} // FORK (2026-11-14; 2026-11-21)
+          title="Options: priority, review note, help"
+          style={isPhone ? phoneShare() : DESKTOP_ICON_BUTTON} // FORK (2026-11-14; 2026-11-21; 2026-11-24)
         >
-          {face('Options', <OptionsIcon size={ICON_SIZE} />)}
+          <OptionsIcon size={SIDE_ICON_SIZE} />
         </Button>
 
         {/* FORK (2026-10-11, owner request): Skip goes last — Previous first, Skip last.
@@ -1212,16 +1239,17 @@ export function AnswerButtons() {
           onClick={() => runExclusive(async () => {
             await plugin.queue.removeCurrentCardFromQueue();
           })}
-          title="Skip (Opt+B): Move to the next item without recording a review or rescheduling"
+          title="Skip (Opt+B): next item, no review"
           style={{
             // Outline colouring (Dismiss-style): border + font only, neutral background.
             color: 'var(--rn-clr-purple, #8b5cf6)',
             border: '1px solid var(--rn-clr-purple, #8b5cf6)',
-            ...(isPhone ? phoneShare() : DESKTOP_BUTTON),
+            ...(isPhone ? phoneShare() : DESKTOP_ICON_BUTTON),
           }}
         >
-          {face('Skip', <SkipIcon size={ICON_SIZE} />)}
+          <SkipIcon size={SIDE_ICON_SIZE} />
         </Button>
+        </div>
       </div>
       )}
 
