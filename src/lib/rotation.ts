@@ -1121,3 +1121,66 @@ export const ROTATION_HELP =
   'every 2 weekdays · once a week on weekdays · once on a weekend · ' +
   'every 2 weeks on monday · 1st · 1st and 15th · last day of the month · first saturday of the month · 3 march. ' +
   'Leave it empty (or "default") for the normal schedule.';
+
+// ---------------------------------------------------------------------------
+// For the Incremental Rems table (2026-11-24, owner request: sort and filter by Rotation)
+// ---------------------------------------------------------------------------
+
+const DAYS_PER_MONTH = 365.25 / 12;
+
+/**
+ * About how many days apart a rule brings an item back: "every 5 days" 5, "weekdays" 1.4,
+ * "1st and 15th" ~15, "3 march" 365. What the table sorts by. Null for `none` and `invalid`.
+ * For "once a week, on a weekday" it is the week: the days to the next listed day are left out.
+ */
+export function rotationPeriodDays(rule: RotationRule): number | null {
+  switch (rule.kind) {
+    case 'none':
+    case 'invalid':
+      return null;
+    case 'interval':
+      return rule.days;
+    case 'months':
+      return rule.months * DAYS_PER_MONTH;
+    case 'weekly':
+      return (7 * rule.everyWeeks) / Math.max(1, rule.weekdays.length);
+    case 'workdays':
+      return (7 * rule.n) / Math.max(1, rule.weekdays.length);
+    case 'intervalOn':
+      return rule.months > 0 ? rule.months * DAYS_PER_MONTH : rule.days;
+    case 'monthly':
+      return (rule.everyMonths * DAYS_PER_MONTH) / Math.max(1, rule.days.length);
+    case 'yearly':
+      return 365.25 / Math.max(1, rule.dates.length);
+  }
+}
+
+/** The four kinds of rule the table's Rotation filter offers, besides none and not understood. */
+export type RotationGroup = 'every' | 'week' | 'month' | 'year';
+
+export const ROTATION_GROUP_LABELS: Record<RotationGroup, string> = {
+  every: 'Every N days or months',
+  week: 'Days of the week',
+  month: 'Days of the month',
+  year: 'Dates in the year',
+};
+
+/** Which of the four a rule is: a length, days of the week, days of the month, dates in the year. */
+export function rotationGroup(rule: RotationRule): RotationGroup | null {
+  switch (rule.kind) {
+    case 'none':
+    case 'invalid':
+      return null;
+    case 'interval':
+    case 'months':
+      return 'every';
+    case 'weekly':
+    case 'workdays':
+    case 'intervalOn':
+      return 'week';
+    case 'monthly':
+      return 'month';
+    case 'yearly':
+      return 'year';
+  }
+}

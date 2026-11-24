@@ -1,6 +1,6 @@
 # Mo's Incremental Everything
 
-> **This is a personal fork of [Incremental RemNote](https://github.com/bjsi/incremental-everything)** (formerly *Incremental Everything*) by Jamesb, Hugomarins and Jonathangimeno. All credit for the plugin itself — incremental reading, prioritization, scheduling, analytics, and everything else it does — belongs upstream; read their README and [documentation site](https://hugomarins.github.io/incremental-remnote/) first. This fork is **unlisted** on RemNote, tracks upstream (currently synced to upstream v1.0.249, commit `b01355e` of 2026-11-20; this fork is version 1.0.252), and layers the changes described below on top.
+> **This is a personal fork of [Incremental RemNote](https://github.com/bjsi/incremental-everything)** (formerly *Incremental Everything*) by Jamesb, Hugomarins and Jonathangimeno. All credit for the plugin itself — incremental reading, prioritization, scheduling, analytics, and everything else it does — belongs upstream; read their README and [documentation site](https://hugomarins.github.io/incremental-remnote/) first. This fork is **unlisted** on RemNote, tracks upstream (currently synced to upstream v1.0.249, commit `b01355e` of 2026-11-20; this fork is version 1.0.253), and layers the changes described below on top.
 
 This document only describes **what is different from upstream**. If a feature isn't mentioned here, it works exactly as in the original plugin.
 
@@ -43,7 +43,19 @@ A rotation lands on a calendar day: anything *between* zero and one day (`2 hour
 
 ### First Added
 
-A date property recording the day the Rem was first made incremental in this knowledge base. A Rem you dismiss and later make incremental again keeps that first day: it is read back from the review history the Rem kept (its earliest entry, not counting sessions you added by hand or reviews imported from a flashcard). Rems made incremental before this property existed have it empty. Purely informational — useful for sorting and auditing what entered the system when.
+A date property recording the day the Rem was first made incremental in this knowledge base. A Rem you dismiss and later make incremental again keeps that first day: it is read back from the review history the Rem kept (its earliest entry, not counting sessions you added by hand or reviews imported from a flashcard). Rems made incremental before this property existed have it empty. Purely informational — the Rems Table (below) shows it, sorts and filters by it, and lets you change it.
+
+## The Rems Table
+
+The table of all Incremental Rems (**Open Rems Table**, `inc`, `Opt+Shift+I`, or **View All** on the 📚 chip) and the list of one document's Incremental Rems (a click on the 📚 chip) show each item's properties and let you change them where they are:
+
+- **Under each title:** the Rotation in words (`🔁 every 2 weeks on Mon`; in red when it is not understood; `🔁 none` without one), `Added 27 Mar 2026` (First Added), then the reviews, the time spent and when it was last reviewed.
+- **Click to change it:** the Rotation, the Added date, the next date on the right of the row, and — as before — the priority badge. Each opens a small editor under the row; Enter saves, Escape closes it.
+  - The **Rotation** editor reads your text as you type (`every 2 weeks on Mon — reviewed today, back on Mon 7 Dec`) and will not save a text it cannot read. **Clear** sets it back to `Default` (no rotation). A new rotation applies from the next review.
+  - A new **next date** (today or later) is recorded the way **Reschedule** in the editor (`Ctrl+J`) records it: a *Rescheduled in Editor* entry in the item's history, not a review.
+- **Filter by Rotation:** with a rotation, without one, not understood, one kind (every N days or months, days of the week, days of the month, dates in the year), or one rule — each with its count.
+- **Sort by Rotation:** most frequent first (or last, with ↓); items whose rotation is not understood, then items without one, always come at the end. **First Added** replaces upstream's *Created At* in the sort and in the date filters (*Added*); when First Added is empty, the date the Rem was made incremental is used.
+- **Reviews are reviews:** the count, the *Reviews* sort, *last reviewed* and the *Last Review* filter count only reviews — not priority changes, reschedules in the editor or the "made incremental" marker, which upstream counted as well. In the Rems Table *last reviewed* was missing altogether, so its sort and filter did nothing.
 
 ## The queue review bar
 

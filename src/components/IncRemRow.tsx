@@ -33,6 +33,11 @@ interface IncRemRowProps {
   onPriorityCancel?: () => void;
   // Review in Editor action
   onReviewInEditor?: (remId: string) => void;
+  // FORK (2026-11-24): from components/IncRemProperties.tsx (the Incremental Rems table) — the
+  // line under the title, the next date, and an editor under the row, in place of upstream's.
+  factsLine?: React.ReactNode;
+  dateBadge?: React.ReactNode;
+  belowRow?: React.ReactNode;
 }
 
 export function IncRemRow({
@@ -45,6 +50,9 @@ export function IncRemRow({
   onPrioritySave,
   onPriorityCancel,
   onReviewInEditor,
+  factsLine,
+  dateBadge,
+  belowRow,
 }: IncRemRowProps) {
   return (
     <div>
@@ -64,7 +72,8 @@ export function IncRemRow({
           <div className="line-clamp-2" title={incRem.breadcrumb || undefined}>
             <RemText remId={incRem.remId} />
           </div>
-          {((incRem.historyCount !== undefined && incRem.historyCount > 0) || (incRem.totalTimeSpent !== undefined && incRem.totalTimeSpent > 0) || incRem.lastReviewDate || incRem.createdAt) ? (
+          {/* FORK (2026-11-24): the table's own facts line when given; upstream's otherwise. */}
+          {factsLine !== undefined ? factsLine : ((incRem.historyCount !== undefined && incRem.historyCount > 0) || (incRem.totalTimeSpent !== undefined && incRem.totalTimeSpent > 0) || incRem.lastReviewDate || incRem.createdAt) ? (
             <div className="text-xs mt-0.5 flex items-center gap-2" style={{ color: 'var(--rn-clr-content-tertiary)' }}>
               {incRem.historyCount !== undefined && incRem.historyCount > 0 && (
                 <span>{incRem.historyCount} review{incRem.historyCount !== 1 ? 's' : ''}</span>
@@ -100,7 +109,7 @@ export function IncRemRow({
         >
           <PriorityBadge priority={incRem.priority} percentile={incRem.percentile} />
         </span>
-        <TimeBadge nextRepDate={incRem.nextRepDate} />
+        {dateBadge ?? <TimeBadge nextRepDate={incRem.nextRepDate} />}
 
         {/* Review in Editor icon */}
         {onReviewInEditor && (
@@ -155,6 +164,7 @@ export function IncRemRow({
           />
         </div>
       )}
+      {belowRow /* FORK (2026-11-24) */}
     </div>
   );
 }

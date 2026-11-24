@@ -2,6 +2,19 @@ import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { IncrementalRem } from '../lib/incremental_rem';
 import { ActionItemType } from '../lib/incremental_rem/types';
 import { IncRemRow, IncRemRowData } from './IncRemRow';
+// FORK (2026-11-24, owner request): the properties of each row, editable in place, and the
+// Rotation filter and sort — all in components/IncRemProperties.tsx (CLAUDE.md, Deviation 20).
+import type { RotationRule } from '../lib/rotation';
+import {
+  compareRotation,
+  IncRemDateBadge,
+  IncRemFactsLine,
+  IncRemPropertyEditor,
+  passesRotationFilter,
+  RotationFilter,
+  RotationFilterSelect,
+  useIncRemProperties,
+} from './IncRemProperties';
 
 export interface IncRemWithDetails extends IncrementalRem {
   remText?: string;
@@ -13,10 +26,15 @@ export interface IncRemWithDetails extends IncrementalRem {
   lastReviewDate?: number;
   breadcrumb?: string;
   // createdAt is already part of IncrementalRem base type (from originalIncrementalDateSlotCode)
+  // FORK (2026-11-24): set by useIncRemProperties — which also makes `lastReviewDate` the last
+  // REVIEW and `createdAt` the First Added date when that is set.
+  firstAdded?: number;
+  reviewCount?: number;
+  rotationRule?: RotationRule;
 }
 
 type FilterStatus = 'all' | 'due' | 'scheduled';
-type SortBy = 'priority' | 'date' | 'reviews' | 'time' | 'lastReview' | 'createdAt' | 'queueOrder';
+type SortBy = 'priority' | 'date' | 'reviews' | 'time' | 'lastReview' | 'createdAt' | 'rotation' | 'queueOrder';
 type SortOrder = 'asc' | 'desc';
 type DateFilterOp = 'is' | 'before' | 'after' | 'on-or-before' | 'on-or-after' | 'between';
 
@@ -39,6 +57,7 @@ export interface IncRemListState {
   dueDateFilter?: DateFilter;
   lastReviewFilter?: DateFilter;
   createdAtFilter?: DateFilter;
+  rotationFilter?: RotationFilter; // FORK (2026-11-24)
 }
 
 export interface DocumentInfo {
@@ -326,6 +345,9 @@ export function IncRemTable({
   const [dueDateFilter, setDueDateFilter] = useState<DateFilter>(initialState?.dueDateFilter ?? defaultDateFilter());
   const [lastReviewFilter, setLastReviewFilter] = useState<DateFilter>(initialState?.lastReviewFilter ?? defaultDateFilter());
   const [createdAtFilter, setCreatedAtFilter] = useState<DateFilter>(initialState?.createdAtFilter ?? defaultDateFilter());
+  // FORK (2026-11-24): the Rotation filter, and the rows with their properties (IncRemProperties.tsx).
+  const [rotationFilter, setRotationFilter] = useState<RotationFilter>(initialState?.rotationFilter ?? 'all');
+  const props = useIncRemProperties(incRems);
 
   // Inline priority editing state
   const [editingPriorityRemId, setEditingPriorityRemId] = useState<string | null>(null);
@@ -346,9 +368,9 @@ export function IncRemTable({
   // Use the actual state values, not the effective ones, so if they change sort they get their old filters back
   useEffect(() => {
     if (onStateChange) {
-      onStateChange({ filterStatus, filterType, priorityMin, priorityMax, searchText, sortBy, sortOrder, dueDateFilter, lastReviewFilter, createdAtFilter });
+      onStateChange({ filterStatus, filterType, priorityMin, priorityMax, searchText, sortBy, sortOrder, dueDateFilter, lastReviewFilter, createdAtFilter, rotationFilter });
     }
-  }, [filterStatus, filterType, priorityMin, priorityMax, searchText, sortBy, sortOrder, dueDateFilter, lastReviewFilter, createdAtFilter, onStateChange]);
+  }, [filterStatus, filterType, priorityMin, priorityMax, searchText, sortBy, sortOrder, dueDateFilter, lastReviewFilter, createdAtFilter, rotationFilter, onStateChange]);
 
   /**
    * Parse a filter field value string → millisecond timestamp.
@@ -424,11 +446,13 @@ export function IncRemTable({
   const filteredAndSortedRems = useMemo(() => {
     const now = Date.now();
 
-    let filtered = incRems.filter((rem) => {
+    // FORK (2026-11-24): props.rows, not incRems — the same rows with their properties.
+    let filtered = props.rows.filter((rem) => {
       if (effectiveFilterStatus === 'due' && rem.nextRepDate > now) return false;
       if (effectiveFilterStatus === 'scheduled' && rem.nextRepDate <= now) return false;
       if (rem.priority < priorityMin || rem.priority > priorityMax) return false;
       if (filterType !== 'all' && rem.incRemType !== filterType) return false;
+      if (!passesRotationFilter(rem, rotationFilter, props.weekend)) return false; // FORK (2026-11-24)
       if (searchText && rem.remText && !rem.remText.toLowerCase().includes(searchText.toLowerCase())) {
         return false;
       }
@@ -470,14 +494,17 @@ export function IncRemTable({
       filtered.sort((a, b) => randomOrderCache.current[a.remId] - randomOrderCache.current[b.remId]);
     } else {
       filtered.sort((a, b) => {
+        // FORK (2026-11-24): no rotation stays last whichever the order (compareRotation).
+        if (sortBy === 'rotation') return compareRotation(a, b, effectiveSortOrder);
         let comparison = 0;
         if (sortBy === 'priority') {
           comparison = a.priority - b.priority;
         } else if (sortBy === 'date') {
           comparison = a.nextRepDate - b.nextRepDate;
         } else if (sortBy === 'reviews') {
-          const aReviews = a.history?.length || 0;
-          const bReviews = b.history?.length || 0;
+          // FORK (2026-11-24): reviews, not history entries (a priority change is one too).
+          const aReviews = a.reviewCount ?? (a.history?.length || 0);
+          const bReviews = b.reviewCount ?? (b.history?.length || 0);
           comparison = aReviews - bReviews;
         } else if (sortBy === 'time') {
           const aTime = a.totalTimeSpent || 0;
@@ -497,11 +524,12 @@ export function IncRemTable({
     }
 
     return filtered;
-  }, [incRems, effectiveFilterStatus, filterType, priorityMin, priorityMax, searchText, sortBy, effectiveSortOrder, sortingRandomness, dueDateFilter, lastReviewFilter, createdAtFilter]);
+  }, [props.rows, props.weekend, rotationFilter, effectiveFilterStatus, filterType, priorityMin, priorityMax, searchText, sortBy, effectiveSortOrder, sortingRandomness, dueDateFilter, lastReviewFilter, createdAtFilter]);
 
   const hasDateFilter = (f: DateFilter) => f.value.trim() !== '';
   const hasActiveFilters = filterStatus !== 'all' || filterType !== 'all' || priorityMin !== 0 || priorityMax !== 100 || searchText !== '' || selectedDocumentId ||
-    hasDateFilter(dueDateFilter) || hasDateFilter(lastReviewFilter) || hasDateFilter(createdAtFilter);
+    hasDateFilter(dueDateFilter) || hasDateFilter(lastReviewFilter) || hasDateFilter(createdAtFilter) ||
+    rotationFilter !== 'all'; // FORK (2026-11-24)
 
   return (
     <div className="flex flex-col h-full" style={{
@@ -563,7 +591,9 @@ export function IncRemTable({
             <option value="reviews">Reviews</option>
             <option value="time">Time Spent</option>
             <option value="lastReview">Last Review Date</option>
-            <option value="createdAt">Created At</option>
+            {/* FORK (2026-11-24): First Added (the property; upstream's Created date when it is empty), and Rotation. */}
+            <option value="createdAt">First Added</option>
+            <option value="rotation">Rotation</option>
             <option value="queueOrder">Sort for Review</option>
           </select>
           <button
@@ -774,6 +804,9 @@ export function IncRemTable({
           <option value="rem">Rem</option>
         </select>
 
+        {/* FORK (2026-11-24): Rotation filter */}
+        <RotationFilterSelect rows={props.rows} value={rotationFilter} weekend={props.weekend} onChange={setRotationFilter} />
+
         {/* Priority range */}
         <div className="flex items-center gap-1 text-xs" style={{ color: 'var(--rn-clr-content-tertiary)' }}>
           <span>★</span>
@@ -818,6 +851,7 @@ export function IncRemTable({
               setDueDateFilter(defaultDateFilter());
               setLastReviewFilter(defaultDateFilter());
               setCreatedAtFilter(defaultDateFilter());
+              setRotationFilter('all'); // FORK (2026-11-24)
               onDocumentFilterChange?.(null);
             }}
             className="px-2 py-1 text-xs rounded transition-colors"
@@ -849,9 +883,9 @@ export function IncRemTable({
             filter={lastReviewFilter}
             onChange={setLastReviewFilter}
           />
-          {/* Created At filter */}
+          {/* Created At filter — FORK (2026-11-24): on First Added (useIncRemProperties) */}
           <DateFilterField
-            label="Created"
+            label="Added"
             filter={createdAtFilter}
             onChange={setCreatedAtFilter}
           />
@@ -888,6 +922,7 @@ export function IncRemTable({
                     if (editingPriorityRemId === remId) {
                       setEditingPriorityRemId(null);
                     } else {
+                      props.close(); // FORK (2026-11-24): one editor at a time
                       setEditingPriorityRemId(remId);
                       setEditingPriorityValue(incRem.priority);
                       editingPriorityValueRef.current = incRem.priority;
@@ -905,6 +940,34 @@ export function IncRemTable({
                     setEditingPriorityRemId(null);
                   }}
                   onPriorityCancel={() => setEditingPriorityRemId(null)}
+                  // FORK (2026-11-24): the facts line (Rotation, First Added), the next date and
+                  // the editor under the row — components/IncRemProperties.tsx.
+                  factsLine={
+                    <IncRemFactsLine
+                      row={incRem}
+                      weekend={props.weekend}
+                      editing={props.editing?.remId === incRem.remId ? props.editing.field : null}
+                      onEdit={(field) => {
+                        setEditingPriorityRemId(null);
+                        props.toggle(incRem.remId, field);
+                      }}
+                    />
+                  }
+                  dateBadge={
+                    <IncRemDateBadge
+                      nextRepDate={incRem.nextRepDate}
+                      active={props.editing?.remId === incRem.remId && props.editing.field === 'next'}
+                      onClick={() => {
+                        setEditingPriorityRemId(null);
+                        props.toggle(incRem.remId, 'next');
+                      }}
+                    />
+                  }
+                  belowRow={
+                    props.editing?.remId === incRem.remId ? (
+                      <IncRemPropertyEditor key={props.editing.field} row={incRem} field={props.editing.field} p={props} />
+                    ) : undefined
+                  }
                   // Review in Editor
                   // FORK (2026-10-11, owner request): no callback → no per-row icon (IncRemRow draws
                   // it only when given one). Upstream always passed this wrapper, so with Review with

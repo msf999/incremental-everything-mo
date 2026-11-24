@@ -6,7 +6,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { describeRotation, nextRotationDate, parseRotation, RotationRule } from './rotation';
+import { describeRotation, nextRotationDate, parseRotation, rotationGroup, rotationPeriodDays, RotationRule } from './rotation';
 
 /** Local time. Months are 1-based here, for readability. */
 const at = (y: number, m: number, d: number, h = 21, min = 30) => new Date(y, m - 1, d, h, min, 0).getTime();
@@ -609,5 +609,49 @@ describe('"once" is never dropped (2026-11-21, the owner\'s "Weekdays once")', (
     assert.equal(says('once a week on weekdays'), 'once a week, on a weekday');
     assert.equal(says('once on a weekend'), 'once a weekend');
     assert.equal(says('weekends once'), 'once a weekend');
+  });
+});
+
+describe('rotationPeriodDays and rotationGroup (2026-11-24, the table)', () => {
+  const period = (t: string) => rotationPeriodDays(parseRotation(t));
+  const group = (t: string) => rotationGroup(parseRotation(t));
+
+  it('gives none and not understood no period and no group', () => {
+    assert.equal(period(''), null);
+    assert.equal(period('mnday'), null);
+    assert.equal(group(''), null);
+    assert.equal(group('mnday'), null);
+  });
+
+  it('gives a length its days', () => {
+    assert.equal(period('5'), 5);
+    assert.equal(period('2 weeks'), 14);
+    assert.equal(period('0'), 0);
+    assert.equal(Math.round(period('6 months')!), 183);
+    assert.equal(group('5 days'), 'every');
+    assert.equal(group('6 months'), 'every');
+  });
+
+  it('spreads a week, a month or a year over the days it names', () => {
+    assert.equal(period('mon, wed, fri'), 7 / 3);
+    assert.equal(period('weekdays'), 7 / 5);
+    assert.equal(period('every 2 weeks on monday'), 14);
+    assert.equal(period('once a weekend'), 7);
+    assert.equal(period('every 4 weekdays'), (7 * 4) / 5);
+    assert.equal(period('once a week on weekdays'), 7);
+    assert.equal(Math.round(period('1st and 15th')!), 15);
+    assert.equal(Math.round(period('last friday')!), 30);
+    assert.equal(Math.round(period('3 march')!), 365);
+    assert.equal(group('weekdays'), 'week');
+    assert.equal(group('every 4 weekdays'), 'week');
+    assert.equal(group('once a week on weekdays'), 'week');
+    assert.equal(group('1st'), 'month');
+    assert.equal(group('3 march'), 'year');
+  });
+
+  it('orders the usual rules from often to seldom', () => {
+    const texts = ['3 march', 'monthly', '1st and 15th', 'every 2 weeks on monday', 'sunday', 'weekdays', '1'];
+    const sorted = [...texts].sort((a, b) => period(a)! - period(b)!);
+    assert.deepEqual(sorted, ['1', 'weekdays', 'sunday', 'every 2 weeks on monday', '1st and 15th', 'monthly', '3 march']);
   });
 });
