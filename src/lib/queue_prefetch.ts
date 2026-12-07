@@ -14,8 +14,10 @@ import { urgentPriorityLimit } from './consts'; // FORK (Deviation 9)
 import { queueLeftAfterReviewKey, QueueLeftAfterReview, queueReviewedInSessionKey } from './consts'; // FORK (2026-11-14)
 import { queueSwapRequestKey, queueSlotSwapKey, incremReviewStartTimeKey, QueueSwapRequest, QueueSlotSwap } from './consts'; // FORK (Deviation 16)
 import { queueRepeatSkippedKey } from './consts'; // FORK (2026-11-14)
+import { queueStaleSkippedKey, QueueStaleSkipped } from './consts'; // FORK (2026-12-07)
 import { getIESetting } from './settings';
 import { getIncrementalRemFromRem, IncrementalRem, SlimIncRem } from './incremental_rem';
+import { applyIncRemCacheChanges } from './incremental_rem/cache'; // FORK (2026-12-07)
 import {
   CardsPerRem,
   DEFAULT_CARDS_PER_REM,
@@ -793,7 +795,12 @@ type Verdict =
   /** A genuine IncRem, but one of its own cards is due — hold it back. */
   | 'spoiler'
   /** No longer an IncRem (un-incrementalised, deleted), or the read threw. */
-  | 'invalid';
+  | 'invalid'
+  /**
+   * FORK (2026-12-07): reviewed since this device's cache was read — its own data says it
+   * is not due. Dropped, and the cache entry corrected after the build.
+   */
+  | 'notDue';
 
 /**
  * Resolves the `cloze-extract` tag Rem, or null when the KB has none yet.
@@ -904,7 +911,8 @@ async function verifyCandidate(
   plugin: ReactRNPlugin,
   candidate: SlimIncRem,
   checkSpoiler: boolean,
-  clozeExtractTagId: RemId | null
+  clozeExtractTagId: RemId | null,
+  staleOut?: Map<RemId, IncrementalRem>
 ): Promise<Verdict> {
   try {
     const rem = await plugin.rem.findOne(candidate.remId);
@@ -918,6 +926,16 @@ async function verifyCandidate(
         : Promise.resolve(false),
     ]);
     if (!incRem) return 'invalid';
+    // FORK (2026-12-07, owner request, reproduced live): the candidate was chosen from this
+    // device's cache, and a review made on another device reaches this device's Rem by sync
+    // but not its cache (the GlobalRemChanged listener sees the plugin's own date stamp and
+    // leaves it). Upstream checked only that the Rem is still incremental, so such an item was
+    // served and came up as "Already reviewed". The fresh read above is the truth: not due,
+    // not served; the caller corrects the cache entry.
+    if (now < incRem.nextRepDate) {
+      staleOut?.set(incRem.remId, incRem);
+      return 'notDue';
+    }
     if (!checkSpoiler) return 'ok';
     if (clozeChildSpoils) return 'spoiler';
 
@@ -1072,6 +1090,7 @@ export async function buildQueuePrefetch(
     // independent reads and this is off the critical path anyway.
     const verified: SlimIncRem[] = [];
     const deferred: SlimIncRem[] = [];
+    const stale = new Map<RemId, IncrementalRem>(); // FORK (2026-12-07): see verifyCandidate
     let cursor = 0;
     let cleanExhausted = false;
     for (let round = 0; round < MAX_VERIFY_ROUNDS && verified.length < BUFFER_TARGET; round++) {
@@ -1085,12 +1104,23 @@ export async function buildQueuePrefetch(
       }
       cursor += window.length;
       const results = await Promise.all(
-        window.map((c) => verifyCandidate(plugin, c, checkSpoiler, clozeExtractTagId))
+        window.map((c) => verifyCandidate(plugin, c, checkSpoiler, clozeExtractTagId, stale))
       );
       window.forEach((candidate, i) => {
         if (results[i] === 'ok') verified.push(candidate);
         else if (results[i] === 'spoiler') deferred.push(candidate);
       });
+    }
+
+    // FORK (2026-12-07): the cache entries of the candidates reviewed elsewhere take what
+    // their Rems say, so the next build passes over them and the counter stops counting them
+    // (tracker (a) recounts on the write). Whatever the session does meanwhile: this is data.
+    if (stale.size > 0) {
+      for (const remId of stale.keys()) recordQueueEvent('stale:dropped', remId);
+      console.log(`[prefetch] ${stale.size} candidate(s) no longer due by their own data (reviewed elsewhere) — not served:`, Array.from(stale.keys()));
+      await applyIncRemCacheChanges(plugin, stale).catch((e) =>
+        console.error('[prefetch] could not correct the cache for items reviewed elsewhere:', e)
+      );
     }
 
     if (builtForGeneration !== generation) {
@@ -1104,8 +1134,9 @@ export async function buildQueuePrefetch(
     state.deferredBuffer = deferred;
     state.cleanExhausted = cleanExhausted;
     // Deferred rems ARE still due — they are postponed within the session, not
-    // excluded from it — so they stay in the counter.
-    state.dueCount = filtered.length;
+    // excluded from it — so they stay in the counter. FORK (2026-12-07): the ones reviewed
+    // elsewhere are not.
+    state.dueCount = filtered.length - stale.size;
     // FORK (2026-11-15): the first build of a session, and a build for another queue than
     // the last one, always write the counter (GetNextCard may have cleared it meanwhile).
     const mustPublish = !state.ready || state.buildKey !== makeBuildKey(info);
@@ -1279,6 +1310,25 @@ export function registerPrefetchTrackers(plugin: ReactRNPlugin) {
         `Recent queue events ("Incremental: Copy Queue Diagnostics" copies them):\n` +
         (await formatQueueDiagnostics(plugin))
     );
+  });
+
+  // FORK (2026-12-07): the queue widget skipped an item another device had reviewed
+  // (widgets/queue.tsx). Its cache entry is corrected here, in the frame that owns the cache:
+  // from the widget's frame the whole cache would cross the bridge before the skip. Only a
+  // fresh note counts — the key is never cleared.
+  let lastStaleSkipAt = 0;
+  plugin.track(async (rp) => {
+    const hit = await rp.storage.getSession<QueueStaleSkipped | null>(queueStaleSkippedKey);
+    if (!hit || hit.at === lastStaleSkipAt || Date.now() - hit.at > REPEAT_REPORT_MAX_AGE_MS) return;
+    lastStaleSkipAt = hit.at;
+    recordQueueEvent('stale:skipped', hit.remId);
+    const rem = await plugin.rem.findOne(hit.remId);
+    const fresh = rem ? await getIncrementalRemFromRem(plugin, rem) : null;
+    if (fresh) {
+      await applyIncRemCacheChanges(plugin, new Map([[fresh.remId, fresh]])).catch((e) =>
+        console.error('[prefetch] could not correct the cache for an item reviewed elsewhere:', e)
+      );
+    }
   });
 
   // FORK (Deviation 16, 2026-10-10): the 🔄 "another item" request. The widgets cannot

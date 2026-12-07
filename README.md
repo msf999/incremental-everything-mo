@@ -1,6 +1,6 @@
 # Mo's Incremental Everything
 
-> **This is a personal fork of [Incremental RemNote](https://github.com/bjsi/incremental-everything)** (formerly *Incremental Everything*) by Jamesb, Hugomarins and Jonathangimeno. All credit for the plugin itself — incremental reading, prioritization, scheduling, analytics, and everything else it does — belongs upstream; read their README and [documentation site](https://hugomarins.github.io/incremental-remnote/) first. This fork is **unlisted** on RemNote, tracks upstream (currently synced to upstream v1.0.249, commit `b01355e` of 2026-11-20; this fork is version 1.0.254), and layers the changes described below on top.
+> **This is a personal fork of [Incremental RemNote](https://github.com/bjsi/incremental-everything)** (formerly *Incremental Everything*) by Jamesb, Hugomarins and Jonathangimeno. All credit for the plugin itself — incremental reading, prioritization, scheduling, analytics, and everything else it does — belongs upstream; read their README and [documentation site](https://hugomarins.github.io/incremental-remnote/) first. This fork is **unlisted** on RemNote, tracks upstream (currently synced to upstream v1.0.249, commit `b01355e` of 2026-11-20; this fork is version 1.0.255), and layers the changes described below on top.
 
 This document only describes **what is different from upstream**. If a feature isn't mentioned here, it works exactly as in the original plugin.
 
@@ -88,14 +88,14 @@ A picked date is a **one-off**. On the Multiplier scheduler the item keeps growi
 
 If a Rem's visible title ends with `(OpenLink)` (case-sensitive), **Open** (and `Ctrl+G`) opens the Rem's extracted external URL(s) in browser tabs **instead of** the Rem document — one tab per URL. If no URL is found, the Rem document opens as usual. Without the suffix, only the Rem document opens and URLs are never auto-opened. Useful for link-queue items you want to read at the source.
 
-This needs **popups allowed for RemNote** in your browser, especially with more than one URL — browsers otherwise block the second tab onwards. If popups are blocked the item is still reviewed and the queue still advances, but no tab opens and the Rem document is not opened as a fallback.
+A click on **Open** may open a tab by itself. The keyboard (`Ctrl+G`, `Ctrl+Shift+G`) and the omnibar may not: they run in the plugin's own frame, which never gets your key press's permission to open a tab, so they need **pop-ups allowed for remnote.com** in your browser (in Chrome: Settings → Privacy and security → Site settings → Pop-ups and redirects → *Allowed to send pop-ups and use redirects* → Add `https://www.remnote.com`; or, after a blocked try, the blocked-pop-up icon at the right of the address bar → *Always allow*). A click allows one tab, so a title with more than one URL needs that setting too. When the browser blocks the keyboard's tab, a message says so and the item stays on screen with nothing recorded — click **Open** instead.
 
 ## Keyboard shortcuts (rebindable in RemNote → Settings → Shortcuts)
 
 | Shortcut | Action |
 |---|---|
-| `Ctrl+G` | The full **Open** flow from the keyboard, including `(OpenLink)` handling (omnibar: "Incremental: Open Editor") |
-| `Ctrl+Shift+G` | **Open in a new tab** — Open's ↗ part from the keyboard: records the review, moves the queue on and opens the Rem in a new browser tab — its link(s) for an `(OpenLink)` title (omnibar: "Incremental: Open Editor in a New Tab"). It needs pop-ups allowed for RemNote, as `(OpenLink)` does |
+| `Ctrl+G` | The full **Open** flow from the keyboard, including `(OpenLink)` handling, whose link tabs need pop-ups allowed for remnote.com (omnibar: "Incremental: Open Editor") |
+| `Ctrl+Shift+G` | **Open in a new tab** — Open's ↗ part from the keyboard: records the review, moves the queue on and opens the Rem in a new browser tab — its link(s) for an `(OpenLink)` title (omnibar: "Incremental: Open Editor in a New Tab"). It needs pop-ups allowed for remnote.com, as `(OpenLink)` does; when the browser blocks the tab, the item stays and nothing is recorded |
 | `Opt+T` | Next item in queue (alternate binding, same as upstream's `Cmd/Ctrl+Right`) |
 | `Opt+B` | Skip — advance without recording a review |
 | `Opt+R` | **Another** item — show a different due Incremental Rem now, no review |
@@ -143,15 +143,15 @@ One exception, where the queue view stays editable and RemNote's queue keys ther
 
 ### Items you've already reviewed
 
-An Incremental Rem whose next review is in the future still appears in the queue — it is never silently skipped — but with a different, deliberately harmless set of buttons:
+When you go back with **Previous** to something you have already reviewed, it appears with a different, deliberately harmless set of buttons:
 
 **Previous · ✓ Already reviewed, next in 4 days · Tue, Aug 18 · Open ↗ · Next**
 
-You'll see this in two situations: you pressed **Previous** to go back to something you just reviewed, or you met an item that was reviewed on another device after this queue session started (the item list is built once, at the start).
+**An item reviewed on another device** (or anywhere else since this device read its list) is not shown: the queue re-reads each item just before it hands it to RemNote and passes over one that is no longer due, so it never comes up. When RemNote had already been given it (it takes the next item one step ahead), or the other device's review synced in only moments before — right after RemNote starts, typically — the item is skipped the moment it appears, with a message such as *Skipped “Weekly (OpenLink)”: already reviewed — next Sat 12 Dec.* After **Previous** it stays, with the row above.
 
 **None of these buttons changes the item's schedule.** *Next* simply moves on, *Previous* steps back, and *Open* takes you to the Rem without recording a review (its **↗** opens the Rem in a new tab and moves on, also without a review — as `Ctrl+Shift+G` does on this row) — which is why Previous and Next look identical here. The keyboard behaves the same way: `Opt+T` / `Cmd/Ctrl+→` only move on, `Ctrl+G` opens the Rem like the row's *Open*, and `Opt+X` and `Opt+R` do nothing here (Opt+R says why). The row offers no way to re-review, reschedule or dismiss the item; the point is that "already done" is visible and safe to click through. If you do mean to dismiss it, the omnibar's **"Incremental: Dismiss Rem"** still works — without recording a second review.
 
-You should only meet this row when you went back, or when another device reviewed the item. An item you have just reviewed is not handed to RemNote a second time, and if RemNote shows it again right after its review all the same, the queue moves on by itself. Should that ever happen, **"Incremental: Copy Queue Diagnostics"** copies what the queue did in the last minutes.
+You should only meet this row when you went back, or when another device's review arrives while the item is already on screen. An item you have just reviewed is not handed to RemNote a second time, and if RemNote shows it again right after its review all the same, the queue moves on by itself. Should that ever happen, **"Incremental: Copy Queue Diagnostics"** copies what the queue did in the last minutes.
 
 A third way to meet this row: you change an item's **Next Rep Date** by hand while it is on screen. The queue picks up the new date straight away, so the item is not served again until it is due.
 
@@ -241,7 +241,7 @@ This fork disables the upstream subsystems its owner doesn't use (everything rem
 
 As upstream, every setting lives in the plugin's own window — here the command is **"Incremental: Settings"** (quick code `is`). Where upstream leaves RemNote's plugin-settings panel empty, this fork puts one row there that points to the window.
 
-The window is reorganised into **three sections** holding the 21 settings that still do something here (settings belonging to disabled subsystems are hidden, not deleted — their stored values survive). Also not listed: upstream's **per-type schedulers and initial intervals** (documents / videos / highlights / rems) — the general scheduler and interval apply to every type — **Mastery Drill**'s switch, which is opt-in upstream, so the drill stays off here, and the settings upstream has added since for features that are off here. One of those does act here, at upstream's default: **Ignore Same-Day Reviews** (on) — a second review of an item on the same day, before it is due again, keeps its next date. In this fork's queue that cannot happen (an item you already reviewed comes back with the "Already reviewed" row), so it matters only for reviews recorded outside the queue.
+The window is reorganised into **three sections** holding the 21 settings that still do something here (settings belonging to disabled subsystems are hidden, not deleted — their stored values survive). Also not listed: upstream's **per-type schedulers and initial intervals** (documents / videos / highlights / rems) — the general scheduler and interval apply to every type — **Mastery Drill**'s switch, which is opt-in upstream, so the drill stays off here, and the settings upstream has added since for features that are off here. One of those does act here, at upstream's default: **Ignore Same-Day Reviews** (on) — a second review of an item on the same day, before it is due again, keeps its next date. In this fork's queue that cannot happen (an item already reviewed is not served again, and after Previous it has the "Already reviewed" row), so it matters only for reviews recorded outside the queue.
 
 1. **General** — split into *Queue* (queue info bar, priority distribution on mobile, priority chip, collapse top bar, isolated card view, spoiler hold-back) and *Appearance* (priority widget in the editor, the two left-border indicators, hiding the Dismissed tag, priority bands — off by default).
 2. **Priority & Scheduling** — *Priority* (default IncRem priority, step size), then *Scheduling* (initial interval, the Default Scheduler switch — Multiplier or Saturating Curve — the multiplier, and the curve's first-review and max intervals), then *Rotation* (Weekend Days).

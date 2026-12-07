@@ -32,9 +32,12 @@ import {
   queueLeftAfterReviewKey, // FORK (2026-11-14)
   QueueLeftAfterReview,
   queueRepeatSkippedKey,
+  queueReviewedInSessionKey, // FORK (2026-12-07)
+  queueStaleSkippedKey,
 } from '../lib/consts';
+import dayjs from 'dayjs'; // FORK (2026-12-07)
 import { recordQueueWidgetEvent } from '../lib/queue_diagnostics'; // FORK (2026-11-14)
-import { setCurrentIncrementalRem } from '../lib/incremental_rem';
+import { setCurrentIncrementalRem, getIncrementalRemFromRem } from '../lib/incremental_rem';
 import { safeRemTextToString } from '../lib/pdfUtils';
 import { startIncRemEngagement, endIncRemEngagement } from '../lib/queue_session';
 import { FORK_FEATURES } from '../lib/fork_gates';
@@ -125,6 +128,49 @@ export function QueueComponent() {
       if (cancelled) return;
       plugin.queue.removeCurrentCardFromQueue();
     })().catch((e) => console.error('[QueueComponent] repeat check failed', e));
+    return () => {
+      cancelled = true;
+    };
+  }, [remId, plugin]);
+
+  // FORK (2026-12-07, owner request, reproduced live): an item reviewed elsewhere — on another
+  // device, typically — before it came on screen here. The prefetch re-reads every candidate
+  // before serving it and passes over one that is no longer due (lib/queue_prefetch.ts,
+  // 'notDue'); this is the net for what that check cannot reach: the item RemNote already holds
+  // for the next slot, or one checked before the other device's review had synced (right after
+  // start-up). Shown in RemNote's normal course, it is skipped with a toast. After Previous
+  // (lookback mode) it keeps Deviation 8's already-reviewed row, and an item reviewed in this
+  // session is the repeat check's (above). Only a review recorded before it came on screen
+  // counts, so a quick Next on the item itself is never taken for one.
+  useEffect(() => {
+    if (!remId) return;
+    let cancelled = false;
+    const shownAt = Date.now();
+    (async () => {
+      const rem = await plugin.rem.findOne(remId);
+      if (cancelled || !rem) return;
+      const fresh = await getIncrementalRemFromRem(plugin, rem);
+      if (cancelled || !fresh || !(Date.now() < fresh.nextRepDate)) return;
+      const lastAt = (fresh.history || []).reduce((latest, entry) => Math.max(latest, entry?.date ?? 0), 0);
+      if (lastAt >= shownAt) return;
+      const reviewedHere = (await plugin.storage.getSession<string[] | null>(queueReviewedInSessionKey)) ?? [];
+      if (cancelled || reviewedHere.includes(remId)) return;
+      const lookback = await plugin.queue.inLookbackMode();
+      if (cancelled || lookback || autoAdvancedRef.current) return;
+      autoAdvancedRef.current = true;
+      const title = (await safeRemTextToString(plugin, rem.text)).trim() || 'This item';
+      const shortTitle = title.length > 60 ? `${title.slice(0, 57)}…` : title;
+      // The record and the note for the cache first: the advance tears this widget down.
+      await recordQueueWidgetEvent(plugin, 'stale:skipped', remId, { nextRepDate: fresh.nextRepDate, lastAt });
+      await plugin.storage.setSession(queueStaleSkippedKey, { remId, at: Date.now() });
+      if (cancelled) return;
+      await plugin.app.toast(
+        `Skipped “${shortTitle}”: already reviewed — next ${dayjs(fresh.nextRepDate).format('ddd D MMM')}.`
+      );
+      // As in the repeat check: if the item changed meanwhile, the advance would take the NEXT one.
+      if (cancelled) return;
+      plugin.queue.removeCurrentCardFromQueue();
+    })().catch((e) => console.error('[QueueComponent] already-reviewed check failed', e));
     return () => {
       cancelled = true;
     };
@@ -365,7 +411,9 @@ export function QueueComponent() {
   // (Date.now() < incRemInfo.nextRepDate) and render an 'already processed' state —
   // the item stays visible, showing when it is next due, with a schedule-neutral row
   // (Previous · Open · Next — CLAUDE.md Deviation 8).
-  // Nothing auto-advances any more, so the back-nav flag is gone with it.
+  // The back-nav flag is gone with it. Since 2026-12-07 an item reviewed elsewhere is skipped
+  // again when RemNote shows it in its normal course (the effect after the repeat check above),
+  // telling lookback mode from Previous by asking RemNote — not by a flag — and with a toast.
 
   // Reset view mode when switching to a new rem.
   // The default view mode is computed once `remAndType` and the user setting

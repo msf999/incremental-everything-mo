@@ -4028,22 +4028,38 @@ export async function registerCommands(plugin: ReactRNPlugin) {
 
       const titleEndsWithOpenLinkTag = await remTitleEndsWithOpenLinkTag(plugin, rem);
 
+      // FORK (2026-12-07): what window.open answered for each tab asked for (see below).
+      const tabs: (Window | null)[] = [];
       let uniqueUrls: string[] = [];
       try {
         uniqueUrls = await extractExternalHttpUrlsFromRem(plugin, rem);
         if (titleEndsWithOpenLinkTag) {
-          uniqueUrls.forEach((u) => window.open(u, '_blank'));
+          uniqueUrls.forEach((u) => tabs.push(window.open(u, '_blank')));
         }
       } catch (e) {
         console.error('Failed to parse URL in Open Editor command', e);
       }
 
       const skipRemDocument = titleEndsWithOpenLinkTag && uniqueUrls.length > 0;
-      // FORK (2026-11-21): the new tab first, as the button opens it. Not made to depend on
-      // window.open's answer: in RemNote's desktop app it may hand the address to the system
-      // browser and return null — the (OpenLink) tabs above do not depend on it either.
+      // FORK (2026-11-21): the new tab first, as the button opens it.
       if (inNewTab && !skipRemDocument) {
-        window.open(remDocumentUrl(rem._id, await getIESetting(plugin, remnoteEnvironmentId)), '_blank');
+        tabs.push(window.open(remDocumentUrl(rem._id, await getIESetting(plugin, remnoteEnvironmentId)), '_blank'));
+      }
+      // FORK (2026-12-07, owner's report, reproduced live): a shortcut runs in the plugin's own
+      // frame, which never gets the key press's permission to open a tab, so a browser that
+      // blocks pop-ups for remnote.com refuses every tab here (window.open gives null). The queue
+      // used to move on all the same — a review recorded, nothing opened. Now the item stays,
+      // nothing is recorded, and a toast says why; the Open button, a click in its own frame,
+      // still opens it. Browser only: RemNote's desktop app may hand the address to the system
+      // browser and still give null, so there nothing changes.
+      if (tabs.length > 0 && tabs.every((tab) => !tab || tab.closed) && (await isWebPlatform(plugin))) {
+        console.warn('[open-incremental-editor] the browser blocked the new tab; the item stays');
+        await plugin.app.toast(
+          `The browser blocked the new tab, so this item stays and nothing was recorded. Click ${
+            inNewTab && !skipRemDocument ? "Open's ↗" : 'Open'
+          }, or allow pop-ups for remnote.com in the browser's site settings.`
+        );
+        return;
       }
       const remType = await plugin.storage.getSession<string | null>(currentIncrementalRemTypeKey);
       // FORK (2026-08-14, bug-hunt #23): gated like the Open Editor button's capturePdfPageHistoryIfNeeded — without it the keyboard paths kept writing pdfState on every advance despite the reader being disabled.

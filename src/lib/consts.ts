@@ -571,6 +571,11 @@ export const queueReviewedInSessionKey = 'queue-reviewed-in-session';
 // FORK (2026-11-14): set by the queue widget when it skipped such a repeat; the index widget
 // prints the queue's recent events once per occurrence (lib/queue_diagnostics.ts).
 export const queueRepeatSkippedKey = 'queue-repeat-skipped';
+// FORK (2026-12-07): set by the queue widget when it skipped an item reviewed elsewhere (another
+// device) that RemNote showed in its normal course; the index widget, which owns the cache,
+// corrects that item's cache entry (lib/queue_prefetch.ts).
+export const queueStaleSkippedKey = 'queue-stale-skipped';
+export type QueueStaleSkipped = { remId: string; at: number };
 // Same arrangement for the pinned Editor Review Timer: its instances write their
 // heights (per document id) and index.tsx moves RemNote's sticky headers below it.
 export const editorReviewTimerHeadersCssId = 'incremental-everything-editor-review-timer-headers';
