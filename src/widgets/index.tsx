@@ -38,9 +38,10 @@ import {
 } from '../register/queue_display_commands';
 import { registerMcScissors } from '../lib/mc_scissors';
 import { registerTrueFalseClusterTracker, registerTrueFalseCommands, registerTrueFalsePowerups } from '../register/true_false';
-import { autoRefreshPriorityQueueId, enableHideInQueueIntegrationId, enableFlashcardPrioritisationId, pdfHighlightBordersReloadKey, priorityBandColorsReloadKey, priorityColorScaleKey, cardInfoBarHeightKey, editorReviewTimerHeightsKey } from '../lib/consts';
+import { autoRefreshPriorityQueueId, enableHideInQueueIntegrationId, enableFlashcardPrioritisationId, pdfHighlightBordersReloadKey, priorityBandColorsReloadKey, priorityColorScaleKey, cardInfoBarHeightKey, clusterExtraDetailOverrideKey, editorReviewTimerHeightsKey } from '../lib/consts';
 import { registerCardInfoBarDockCss } from '../lib/card_info_bar_dock';
 import { installQueueInfoBarDock } from '../lib/queue_info_bar_dock'; // FORK (Deviation 14)
+import { registerClusterExtraDetailCss } from '../lib/cluster_extra_detail';
 import { registerEditorReviewTimerHeadersCss } from '../lib/editor_review_timer_sticky';
 import { refreshKbPriorityQueueAtStartup } from '../lib/priority_review_document/queue_doc';
 import { bandVerboseLogsEnabled } from '../lib/priority_bands';
@@ -59,6 +60,7 @@ import { registerSendToWindowWatcher } from '../lib/send_to_window';
 import { registerFollowQueueSources, startFollowingQueueSources } from '../lib/follow_queue_sources';
 import { registerVideoReviewBar } from '../lib/video_review_bar';
 import { registerImageSizeSession } from '../lib/image_size_session';
+import { registerEditorReviewRecovery } from '../lib/editor_review_recovery';
 import { cleanupOrphanedReviewGraphs } from '../lib/priority_review_document/cleanup';
 import { migrateAuthoritativeAggregatesToShards } from '../lib/authoritative_aggregates';
 import { registerJumpToRemHelper } from '../register/window';
@@ -219,6 +221,9 @@ async function onActivate(plugin: ReactRNPlugin) {
   if (FORK_FEATURES.extractEditor) registerExtractEditorHost(plugin);
   // Runs Cycle Image Size's presses, and what its popup and floating widget ask for.
   if (FORK_FEATURES.mediaTools) registerImageSizeSession(plugin); // FORK (Deviation 13, 10297b3 sync)
+  // Copies a running Editor Review Timer to disk; offers back what a crash lost.
+  // FORK (282e8e4 sync, Deviation 13): the Editor Review Timer is off here, so is its recovery.
+  if (FORK_FEATURES.editorReviewTimer) registerEditorReviewRecovery(plugin);
 
   // Register CSS rules
   // PDF highlight CSS is (re)registered reactively: the "peek" toggle (command +
@@ -246,6 +251,17 @@ async function onActivate(plugin: ReactRNPlugin) {
     const barHeight = await rp.storage.getSession<number>(cardInfoBarHeightKey);
     await registerCardInfoBarDockCss(plugin, barHeight);
   });
+
+  // cluster_extra_detail draws the tested Card Cluster member's Extra Card Details and
+  // asks for RemNote's own block (the loaded member's) to be hidden meanwhile.
+  // FORK (282e8e4 sync, Deviation 13): the widget is denied with the card features
+  // (no Card Cluster in the owner's knowledge base), so nothing would set the key.
+  if (FORK_FEATURES.cardSurface) {
+    plugin.track(async (rp) => {
+      const override = await rp.storage.getSession<boolean>(clusterExtraDetailOverrideKey);
+      await registerClusterExtraDetailCss(plugin, override);
+    });
+  }
 
   // The pinned Editor Review Timer sits where RemNote draws its sticky headers, so
   // they are moved below it by the height the timer reports (lib/editor_review_timer_sticky).

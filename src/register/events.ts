@@ -1728,7 +1728,8 @@ export function registerGlobalOpenRemListener(plugin: ReactRNPlugin) {
  *   • rate the first sibling Good and later siblings Again/Hard → nothing is added to the drill;
  *   • rate the first sibling and others Again/Hard → only the first sibling is added.
  * So this listener effectively tracks the anchor of a cluster and nothing else.
- * lib/cluster_rating_readback covers siblings only where card_info_bar is mounted, not in the popup.
+ * lib/cluster_rating_readback sights every sibling through RevealAnswer (since Nov 24 2026),
+ * so it covers the siblings this listener misses.
  *
  * Left unfixed deliberately: clusters are a rare shape in a drill-eligible set, and the failure
  * mode is an under-populated drill, never a wrong rating or lost history. The matching gap on the
@@ -1815,7 +1816,10 @@ export function registerEventListeners(
   registerQueueEnterListener(plugin, resetSessionItemCounter);
   registerURLChangeListener(plugin, resetSessionItemCounter); // FORK (2026-11-15): the reset on leaving a queue
   registerQueueCompleteCardListener(plugin);
-  registerClusterRatings(plugin);
+  // FORK (282e8e4 sync, Deviation 13): Card Cluster ratings, read back for Flashcard History. From
+  // upstream v1.0.256 it sights cards on every RevealAnswer; the owner has no Card Cluster, and
+  // card features are off here (owner, 2026-12-07: "Else have card stuff disabled").
+  if (FORK_FEATURES.cardSurface) registerClusterRatings(plugin);
   registerGlobalRemChangedListener(plugin);
   registerGlobalOpenRemListener(plugin);
   if (FORK_FEATURES.sessionAnalytics) registerQueueSessionTracking(plugin); // FORK (Deviation 13)

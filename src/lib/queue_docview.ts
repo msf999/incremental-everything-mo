@@ -86,21 +86,14 @@ const READ_ONLY_CSS =
   `.${QUEUE_DOCVIEW_READONLY_CLASS} [contenteditable="true"] { -webkit-user-modify: read-only !important; }\n` +
   `.${QUEUE_DOCVIEW_READONLY_CLASS} .rn-add-rem-button { pointer-events: none !important; }`;
 
-// 3. (b01355e sync) WRITING HAPPENS IN UPSTREAM'S EDITOR PANEL OVER THE CARD (✎ Edit,
-//    lib/extract_editor.ts): a floating widget, which RemNote stacks at z-index 50. Upstream's own
-//    stylesheet for it (register/widgets.ts, extract-editor-popups) lifts #controlled-popup-portal
-//    above it, but RemNote 1.30 draws the `[[` reference search in #keyboard-aware-portal
-//    (z-index 30): the results were there, under the panel, and could not be seen or clicked
-//    (reproduced live, 2026-11-21; UPSTREAM_ISSUES.md #37). That portal is a fixed, full-screen
-//    box with pointer-events: none — only what RemNote puts in it takes clicks — so lifting it
-//    while the panel is open covers nothing.
-const EDITOR_PANEL_POPUPS_CSS =
-  `body:has(iframe[src*="widgetName=extract_editor_float"]) #keyboard-aware-portal { z-index: 60 !important; }`;
+// 3. (b01355e sync, retired at the 282e8e4 sync) The `[[` reference search under upstream's
+//    editor panel over the card (✎ Edit): RemNote draws it in #keyboard-aware-portal (z-index 30),
+//    under the panel (50), so this stylesheet lifted that portal while the panel was open
+//    (UPSTREAM_ISSUES.md #37). Upstream fixed it the same way in its own stylesheet for the panel
+//    (register/widgets.ts, extract-editor-popups, v1.0.25x), which is live here, so the fork's
+//    copy is gone.
 
 /** Registers the stylesheet in RemNote's page. Call once, from the index widget. */
 export async function registerQueueDocviewCss(plugin: RNPlugin): Promise<void> {
-  await plugin.app.registerCSS(
-    'ie-queue-docview',
-    `${OPEN_AT_TOP_CSS}\n${READ_ONLY_CSS}\n${EDITOR_PANEL_POPUPS_CSS}`
-  );
+  await plugin.app.registerCSS('ie-queue-docview', `${OPEN_AT_TOP_CSS}\n${READ_ONLY_CSS}`);
 }

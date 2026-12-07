@@ -210,6 +210,14 @@ export const FORK_FEATURES = {
       dropped, every time it is opened. Off — owner decision 2026-11-21: no helper runs here.
       Gated inside lib/history_archive.ts (fetchGhosts answers null without asking). */
   historyArchive: false,
+  /** "↪ Move to another Rem" in the Repetition History popup (upstream v1.0.255): a review's
+      study time is given to the Rem with the cursor, as a stats-only 'movedRep' entry. Off —
+      owner decision 2026-12-07 ("Do as you recommend"): it fixes time the Editor Review Timer
+      (off here) charged to the wrong Rem, and the fork's own counts (IncRemFacts, the Rems
+      Table) use repCountsForScheduling, which leaves 'movedRep' out — before switching it on,
+      move them to upstream's entryCountsForStats (REMINDERS.md R-011). Gated in
+      repetition_history.tsx (the ↪ button) and below (its floating card). */
+  historyMove: false,
 } as const;
 
 /**
@@ -462,8 +470,11 @@ const GROUPS: GateGroup[] = [
     ],
     // flashcard_repetition_history: the card history popup (Forgetting Curve, FSRS
     // table) — denied 2026-10-10; repetition_history.tsx hides the button that opened it.
-    widgets: ['card_info_bar', 'batch_card_priority', 'flashcard_repetition_history', 'import_scheduler_cards'],
-    css: ['incremental-everything-card-info-bar-dock'],
+    // 282e8e4 sync: + cluster_extra_detail (upstream v1.0.256, Card Cluster Extra Details) and
+    // its stylesheet — no Card Cluster in the owner's knowledge base (2026-12-07); index.tsx
+    // guards the tracker that drives the stylesheet, events.ts the cluster rating read-back.
+    widgets: ['card_info_bar', 'batch_card_priority', 'flashcard_repetition_history', 'import_scheduler_cards', 'cluster_extra_detail'],
+    css: ['incremental-everything-card-info-bar-dock', 'incremental-everything-cluster-extra-detail'],
   },
   {
     enabled: FORK_FEATURES.shields,
@@ -606,10 +617,12 @@ const GROUPS: GateGroup[] = [
   },
   {
     enabled: FORK_FEATURES.editorReviewTimer,
-    commands: ['review-increm-in-editor'],
+    // 282e8e4 sync: + Recover Interrupted Editor Review and its popup (upstream's crash copy of
+    // a running timer; index.tsx guards registerEditorReviewRecovery).
+    commands: ['review-increm-in-editor', 'recover-editor-review'],
     // 10297b3 sync: + the timer's floating bar over RemNote's video page, and the two
     // stylesheets that pin the timer and move RemNote's sticky headers below it.
-    widgets: ['editor_review', 'editor_review_timer', 'video_review_bar'],
+    widgets: ['editor_review', 'editor_review_timer', 'video_review_bar', 'editor_review_recovery'],
     css: ['editor-review-timer-sticky', 'incremental-everything-editor-review-timer-headers'],
   },
   // ---- 10297b3 sync: upstream's new subsystems (flags above) ----
@@ -650,7 +663,7 @@ const GROUPS: GateGroup[] = [
     enabled: FORK_FEATURES.corpusTools,
     // Registered only once the corpus provider answers (register/corpus_commands.ts, itself
     // guarded in index.tsx); listed so that a stray registration is dropped too.
-    commands: ['find-sources', 'check-statement', 'ask-your-sources', 'find-sources-in-tree', 'check-statements-in-tree'],
+    commands: ['find-sources', 'check-statement', 'ask-your-sources', 'find-sources-in-tree', 'check-statements-in-tree', 'find-interference'],
     widgets: ['find_sources_popup'],
     // How a Find Sources "AI Note" looks; the AI Note powerup itself stays registered (T1).
     css: ['ai-note-styling'],
@@ -663,6 +676,11 @@ const GROUPS: GateGroup[] = [
   {
     enabled: FORK_FEATURES.sendToWindow,
     commands: ['send-pane-to-another-window'],
+  },
+  {
+    // 282e8e4 sync: the ↪ move's pick card (the ↪ button itself: repetition_history.tsx).
+    enabled: FORK_FEATURES.historyMove,
+    widgets: ['history_move_floating'],
   },
 ];
 
