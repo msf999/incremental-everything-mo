@@ -103,6 +103,16 @@ const BUFFER_TARGET = 3;
 const MAX_VERIFY_ROUNDS = 4;
 
 /**
+ * FORK (2026-12-07, review R3): a window whose candidates were ALL reviewed elsewhere
+ * (verdict 'notDue') does not count against MAX_VERIFY_ROUNDS — each is corrected in the cache
+ * and never checked again — and the next window is this wide, up to STALE_CAP such candidates
+ * per build. After a session on another device the top of this device's stale list is exactly
+ * what was reviewed there; at 12 a build ended empty while more were due.
+ */
+const STALE_WINDOW = 6;
+const STALE_CAP = 60;
+
+/**
  * Delay before the background rebuild starts after a GetNextCard call.
  *
  * The rebuild reads the slim IncRem cache and verifies a few candidates, so it
@@ -1093,8 +1103,9 @@ export async function buildQueuePrefetch(
     const stale = new Map<RemId, IncrementalRem>(); // FORK (2026-12-07): see verifyCandidate
     let cursor = 0;
     let cleanExhausted = false;
+    let staleStreak = false; // FORK (2026-12-07, review R3): see STALE_WINDOW
     for (let round = 0; round < MAX_VERIFY_ROUNDS && verified.length < BUFFER_TARGET; round++) {
-      const window = filtered.slice(cursor, cursor + (BUFFER_TARGET - verified.length));
+      const window = filtered.slice(cursor, cursor + (staleStreak ? STALE_WINDOW : BUFFER_TARGET - verified.length));
       if (window.length === 0) {
         // Walked the whole eligible list. Anything sitting in `deferred` is now
         // the best there is; takePrefetchedCandidate is allowed to fall through
@@ -1110,6 +1121,8 @@ export async function buildQueuePrefetch(
         if (results[i] === 'ok') verified.push(candidate);
         else if (results[i] === 'spoiler') deferred.push(candidate);
       });
+      staleStreak = results.every((r) => r === 'notDue') && stale.size < STALE_CAP;
+      if (staleStreak) round--; // not a spent round
     }
 
     // FORK (2026-12-07): the cache entries of the candidates reviewed elsewhere take what
@@ -1211,6 +1224,26 @@ export function refillNowIfDry(plugin: ReactRNPlugin, info: PrefetchQueueInfo): 
   }
   recordQueueEvent('refill:now', null, { dueCount: state.dueCount });
   void buildQueuePrefetch(plugin, info);
+  return true;
+}
+
+/**
+ * FORK (2026-12-07, review R3): whether a build may still bring a candidate for `info` — something
+ * in scope is due that no build has verified yet (`dueCount`). Starts a build when none is running
+ * or queued: each build corrects the cache entries of the items reviewed elsewhere that it met, so
+ * the next one gets further down the list. For the empty-queue rescue and the 🔄 swap, which used
+ * to give up on an empty buffer while such a build was still running.
+ */
+export function keepLookingForCandidate(plugin: ReactRNPlugin, info: PrefetchQueueInfo): boolean {
+  if (!isPrefetchReadyFor(info) || state.dueCount <= 0) return false;
+  if (!buildInFlight && !rebuildRequested) {
+    if (refillTimer) {
+      clearTimeout(refillTimer);
+      refillTimer = null;
+    }
+    recordQueueEvent('refill:keepLooking', null, { dueCount: state.dueCount });
+    void buildQueuePrefetch(plugin, info);
+  }
   return true;
 }
 
@@ -1366,13 +1399,17 @@ export function registerPrefetchTrackers(plugin: ReactRNPlugin) {
     // The buffer holds only a few verified candidates. Empty while more are due
     // (dueCount counts eligible, unseen rems) means "not verified yet", not "none":
     // rebuild and wait for one rather than answer "nothing else due". The caller
-    // waits up to 3 s; this gives the build 2 s.
+    // waits up to 6 s; this gives the builds 5 s. FORK (2026-12-07, review R3): and keeps
+    // building while items are still due — a build that met only items reviewed elsewhere
+    // ends empty, and the next one gets further (keepLookingForCandidate).
     if (!next && state.info && state.dueCount > 0) {
-      void buildQueuePrefetch(plugin, state.info);
-      const until = Date.now() + 2000;
+      const info = state.info;
+      void buildQueuePrefetch(plugin, info);
+      const until = Date.now() + 5000;
       while (!next && Date.now() < until) {
         await new Promise((r) => setTimeout(r, 100));
         next = takeCandidateForSwap(plugin);
+        if (!next && !keepLookingForCandidate(plugin, info)) break;
       }
     }
     if (next) void plugin.storage.setSession(incremReviewStartTimeKey, Date.now());

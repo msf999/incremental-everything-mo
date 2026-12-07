@@ -233,6 +233,7 @@ import { getIESetting } from '../lib/settings';
 import { copyTextToClipboard } from '../lib/clipboard';
 import { formatQueueDiagnostics } from '../lib/queue_diagnostics'; // FORK (2026-11-14)
 import { incRemPreviewWidgetId, incRemPreviewOpenKey, IncRemPreviewOpen, INC_REM_PREVIEW_FRESH_MS } from '../lib/consts'; // FORK (2026-11-14)
+import { queueStaleSkippedKey, queueRepeatSkippedKey, QueueStaleSkipped } from '../lib/consts'; // FORK (2026-12-07, review R1)
 // FORK (2026-11-21): Ctrl+E — the ✎ Edit panel over the queue card (Deviation 19).
 import { extractEditorTargetKey, extractEditorRequestKey, extractEditorRequestAckKey } from '../lib/consts';
 import type { ExtractEditorRequest } from '../lib/consts';
@@ -3728,7 +3729,24 @@ export async function registerCommands(plugin: ReactRNPlugin) {
         console.log('[QueueShortcut] dropped: a review job is changing, or has just changed, the Rem the queue names');
         return undefined;
       }
-      if (remId) return remId;
+      // FORK (2026-12-07, review R1, reproduced live): the queue widget moves on by itself from an
+      // item reviewed elsewhere (queueStaleSkippedKey) and from a repeat (queueRepeatSkippedKey),
+      // writing that note just before its advance, and currentIncRemKey keeps naming the item it
+      // left until the next item's widget has loaded (~0.5 s). A press in between acted on the
+      // item left — already reviewed — and so took the NEXT item away, unreviewed (Opt+T 30 ms
+      // after the next item's frame appeared: it was skipped and its history unchanged). Dropped
+      // the same way. (A press landing before the widget's advance is safe: an item's frame and
+      // its pending advance are gone within ~20 ms of its removal — measured.)
+      if (remId) {
+        for (const key of [queueStaleSkippedKey, queueRepeatSkippedKey]) {
+          const left = await plugin.storage.getSession<QueueStaleSkipped | null>(key);
+          if (left && left.remId === remId && Date.now() - left.at < 1500) {
+            console.log('[QueueShortcut] dropped: the queue has just moved on by itself from the Rem it still names');
+            return undefined;
+          }
+        }
+        return remId;
+      }
     } else if ((await plugin.queue.getCurrentCard())?.remId) {
       await plugin.app.toast('This command works on Incremental Rems only — rate flashcards with RemNote’s own keys.');
       return undefined;

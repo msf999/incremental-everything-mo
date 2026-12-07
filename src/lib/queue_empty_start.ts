@@ -1,9 +1,5 @@
 import { ReactRNPlugin } from '@remnote/plugin-sdk';
-import {
-  PrefetchQueueInfo,
-  hasPrefetchedCandidate,
-  waitForPrimedPrefetch,
-} from './queue_prefetch';
+import { PrefetchQueueInfo, hasPrefetchedCandidate, waitForPrimedPrefetch, keepLookingForCandidate } from './queue_prefetch'; // FORK (2026-12-07): + keepLookingForCandidate
 
 /**
  * Empty-queue rescue: shows due IncRems in a queue that has no due flashcards.
@@ -114,7 +110,19 @@ export function rescueEmptyQueueStart(
           // Nothing pending in RemNote yet. Pop only if the scoped buffer has
           // something for its trailing GetNextCard to hand over.
           const ready = await waitForPrimedPrefetch(plugin, info, deadline - Date.now());
-          if (!ready || !hasPrefetchedCandidate(info)) return;
+          if (!ready) return;
+          if (!hasPrefetchedCandidate(info)) {
+            // FORK (2026-12-07, review R3, reproduced live): an empty buffer is not "nothing due"
+            // while a build may still find something — the top of this device's list can all
+            // have been reviewed on another device. Keep waiting for the builds (each gets
+            // further down) instead of leaving the queue on its end screen with Incremental Rems
+            // due. Ends when one is found, nothing is left to look for, or at the deadline.
+            if (keepLookingForCandidate(plugin, info)) {
+              await sleep(150);
+              continue;
+            }
+            return;
+          }
         }
         const screen = await readQueueScreen(plugin, info);
         if (screen !== 'empty') {

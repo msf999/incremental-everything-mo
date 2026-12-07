@@ -214,8 +214,10 @@ export const FORK_FEATURES = {
       study time is given to the Rem with the cursor, as a stats-only 'movedRep' entry. Off —
       owner decision 2026-12-07 ("Do as you recommend"): it fixes time the Editor Review Timer
       (off here) charged to the wrong Rem, and the fork's own counts (IncRemFacts, the Rems
-      Table) use repCountsForScheduling, which leaves 'movedRep' out — before switching it on,
-      move them to upstream's entryCountsForStats (REMINDERS.md R-011). Gated in
+      Table, the answer row's info bar — `historyStats` in answer_buttons.tsx) use
+      repCountsForScheduling, which leaves 'movedRep' out — before switching it on, move them to
+      upstream's entryCountsForStats (REMINDERS.md R-011). firstAddedReference already skips
+      'movedRep' (2026-12-07). Gated in
       repetition_history.tsx (the ↪ button) and below (its floating card). */
   historyMove: false,
 } as const;

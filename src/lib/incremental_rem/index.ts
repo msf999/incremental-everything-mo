@@ -1044,7 +1044,9 @@ async function firstAddedReference(
 ) {
   let earliest = Infinity;
   for (const entry of history ?? []) {
-    if (entry?.eventType === 'externalRep' || entry?.eventType === 'importedRep') continue;
+    // FORK (2026-12-07, review R2): + upstream's 'movedRep' (v1.0.255), which carries the date of
+    // ANOTHER Rem's review whose time was moved here.
+    if (entry?.eventType === 'externalRep' || entry?.eventType === 'importedRep' || entry?.eventType === 'movedRep') continue;
     const t = Number(entry?.date);
     if (Number.isFinite(t) && t > 0 && t < earliest) earliest = t;
   }

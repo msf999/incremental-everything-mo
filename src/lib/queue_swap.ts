@@ -11,8 +11,9 @@ import { currentIncRemKey, queueSlotSwapKey, queueSwapRequestKey, QueueSlotSwap 
 
    Resolves 'swapped' (with the rem now shown) when a candidate was served, 'none' when
    nothing else is due (the request was answered with showRemId: null), 'timeout' when
-   the index widget did not answer within 3 s (plugin not ready, or the tracker not
-   registered). */
+   the index widget did not answer within 6 s (plugin not ready, or the tracker not
+   registered; FORK 2026-12-07: was 3 s — the tracker now keeps building for up to 5 s while
+   items are still due, see queue_prefetch.ts keepLookingForCandidate). */
 // One member per outcome: a combined `'none' | 'timeout'` member cannot be narrowed
 // away by two successive checks, so `showRemId` would not type-check in the else.
 export type AnotherIncRemResult =
@@ -28,7 +29,7 @@ export async function requestAnotherIncRem(
 ): Promise<AnotherIncRemResult> {
   const nonce = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   await plugin.storage.setSession(queueSwapRequestKey, { currentRemId, nonce });
-  const deadline = Date.now() + 3000;
+  const deadline = Date.now() + 6000; // FORK (2026-12-07, review R3): was 3000
   while (Date.now() < deadline) {
     const res = await plugin.storage.getSession<QueueSlotSwap | null>(queueSlotSwapKey);
     if (res && res.nonce === nonce) {
