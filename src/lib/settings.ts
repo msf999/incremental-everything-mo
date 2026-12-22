@@ -101,6 +101,7 @@ import {
   performanceModeId,
   alwaysUseLightModeOnMobileId,
   alwaysUseLightModeOnWebId,
+  superLightModeOnPhonesId,
   displayFsrsDsrId,
   fsrsWeightsId,
   fsrsRequestedRetentionId,
@@ -222,6 +223,7 @@ export interface IESettings {
   [performanceModeId]: PerformanceMode;
   [alwaysUseLightModeOnMobileId]: boolean;
   [alwaysUseLightModeOnWebId]: boolean;
+  [superLightModeOnPhonesId]: boolean;
 
   // FSRS
   [displayFsrsDsrId]: boolean;
@@ -336,6 +338,7 @@ export const IE_SETTINGS_DEFAULTS: IESettings = {
   [performanceModeId]: 'light',
   [alwaysUseLightModeOnMobileId]: true,
   [alwaysUseLightModeOnWebId]: true,
+  [superLightModeOnPhonesId]: false,
 
   [displayFsrsDsrId]: true,
   [fsrsWeightsId]: '',
@@ -1532,6 +1535,7 @@ export const IE_SETTINGS_SCHEMA: Record<IESettingId, SettingSpec> = {
   [performanceModeId]: {
     kind: 'dropdown',
     group: 'performance',
+    reloadRequired: true,
     helpPath: 'Full-Mode-x-Light-Mode/',
     title: 'Performance Mode',
     description:
@@ -1545,6 +1549,7 @@ export const IE_SETTINGS_SCHEMA: Record<IESettingId, SettingSpec> = {
   [alwaysUseLightModeOnMobileId]: {
     kind: 'boolean',
     group: 'performance',
+    reloadRequired: true,
     title: 'Always Use Light Mode on Mobile',
     description:
       'Switches to Light performance mode on iOS and Android, preventing crashes and improving ' +
@@ -1553,10 +1558,24 @@ export const IE_SETTINGS_SCHEMA: Record<IESettingId, SettingSpec> = {
   [alwaysUseLightModeOnWebId]: {
     kind: 'boolean',
     group: 'performance',
+    reloadRequired: true,
     title: 'Always Use Light Mode on Web Browser',
     description:
       'Switches to Light performance mode in the browser, where Full mode can be slow or unstable. ' +
       'Recommended.',
+  },
+  [superLightModeOnPhonesId]: {
+    kind: 'boolean',
+    group: 'performance',
+    reloadRequired: true,
+    title: 'Super Light Mode on Phones',
+    description:
+      'For large knowledge bases that make the phone app restart during flashcard review. On a ' +
+      'phone (iOS or Android, not a tablet) the plugin then keeps no caches at all, shows no ' +
+      'Incremental Rems in the queue (the phone queue is for flashcards only) and does almost ' +
+      'nothing when a queue opens or closes. Making Rems incremental, priorities, rescheduling ' +
+      'and extracts still work in the editor; priorities show as absolute values only, and the ' +
+      'lists that cover the whole knowledge base are left for the computer.',
   },
   // --- Integrations ---
   [enableHideInQueueIntegrationId]: {
@@ -1613,8 +1632,8 @@ export const IE_SETTINGS_SCHEMA: Record<IESettingId, SettingSpec> = {
       'http://127.0.0.1:3460). Since RemNote 1.29 a file:// image written from outside is never ' +
       'uploaded; this does it, the same way as "Store linked images & audio in RemNote". The helper ' +
       'can also ask the plugin to move rems, remove tags, read out images and make rems Incremental. ' +
-      'It also runs "Upscale image with ChatGPT" and "Read aloud", whose commands appear only while ' +
-      'this is on. Leave off unless you use the helper.',
+      'It also runs "Upscale image with ChatGPT", "Redraw image as SVG with Claude" and "Read aloud", ' +
+      'whose commands appear only while this is on. Leave off unless you use the helper.',
   },
   [readAloudTagId]: {
     kind: 'string',

@@ -40,6 +40,8 @@ import { cardInfoBarDockCssId, cardInfoBarHeightKey, pluginIframeSelector } from
    card. The height comes from the widget itself (cardInfoBarHeightKey), because CSS
    cannot read an element's height. */
 
+/** The slim bar of Super Light Mode (widgets/card_info_bar_light.tsx), registered in the full one's place. */
+export const CARD_INFO_BAR_LIGHT_WIDGET = 'card_info_bar_light';
 // FORK (Deviation 1): the fork's manifest id differs from upstream's; build from the shared selector.
 // FORK (Deviation 14, 2026-10-10): the selectors are built per widget, because the
 // fork's own queue_info_bar (lib/queue_info_bar_dock.ts) docks with these same
@@ -53,7 +55,13 @@ export type DockTarget = {
 const DEFAULT_TARGET: DockTarget = { widgetName: 'card_info_bar', inFlowPadding: true };
 const OVERLAY = '.beautiful-queue-bottom-controls-overlay';
 function dockSelectors(widgetName: string) {
-  const IFRAME = `${pluginIframeSelector}[src*="widgetName=${widgetName}&"]`;
+  // Upstream's bar is either of two, and only one of them is ever registered. `:is()` takes the
+  // specificity of one attribute selector, the same as the single name it replaced.
+  const SRC =
+    widgetName === DEFAULT_TARGET.widgetName
+      ? `:is([src*="widgetName=card_info_bar&"], [src*="widgetName=${CARD_INFO_BAR_LIGHT_WIDGET}&"])`
+      : `[src*="widgetName=${widgetName}&"]`;
+  const IFRAME = `${pluginIframeSelector}${SRC}`;
   // The innermost widget wrapper that holds our iframe.
   const WRAPPER = `.fade-in-first-load:has(${IFRAME}):not(:has(.fade-in-first-load ${IFRAME}))`;
   const ROOT = `.spacedRepetition:has(> .queue-beautiful-scroll-surface ${IFRAME})`;

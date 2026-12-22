@@ -36,6 +36,16 @@ import {
   pdfAreaHighlightPowerupName,
 } from '../lib/consts';
 import { initIncrementalRem } from '../lib/incremental_rem';
+import {
+  corpusFigurePowerupCode,
+  corpusFigurePowerupName,
+  corpusFigureRefSlotCode,
+  corpusFigureImagesPowerupCode,
+  corpusFigureImagesPowerupName,
+  corpusFigureStoredSlotCode,
+  corpusFiguresListPowerupCode,
+  corpusFiguresListPowerupName,
+} from '../lib/consts';
 import { PRONUNCIATION_POWERUP_CODE, PRONUNCIATION_POWERUP_NAME } from '../lib/pronunciation_css';
 import { BAND_COUNT, bandPowerupCode, bandPowerupName } from '../lib/priority_bands';
 // Registration must use the same constants every READER uses. Hardcoding the code
@@ -460,6 +470,55 @@ export async function registerPluginPowerups(
     description:
       'Marks a Rem that contains an image. Applied and removed by the "Tag Rems With Images" command; filter a document by this tag to see only its images.',
     options: { slots: [] },
+  });
+
+  // CorpusFigure Powerup - a "figure Rem": the Rem a figure of the corpus provider is pinned
+  // to from the notes that name it (lib/corpus/figure_links.ts). The hidden slot holds the
+  // provider's lasting name for the figure; the slug is the CSS hook of its pins.
+  await plugin.app.registerPowerup({
+    name: corpusFigurePowerupName,
+    code: corpusFigurePowerupCode,
+    description:
+      'Marks a Rem that stands for a figure of your corpus provider. Created by "Link Figure Mentions"; its pins show the figure on hover.',
+    options: {
+      slots: [
+        {
+          code: corpusFigureRefSlotCode,
+          name: 'Figure',
+          propertyType: PropertyType.TEXT,
+          hidden: true,
+          onlyProgrammaticModifying: true,
+        },
+      ],
+    },
+  });
+
+  // CorpusFiguresList Powerup - the "Figures" Rem of a book's notes, the first child of the
+  // notes' root, which holds the book's figure Rems. The tag is the CSS hook of its look.
+  await plugin.app.registerPowerup({
+    name: corpusFiguresListPowerupName,
+    code: corpusFiguresListPowerupCode,
+    description: 'Marks the "Figures" Rem of a book\'s notes: it holds the Rems that stand for the figures of your corpus provider.',
+    options: { slots: [] },
+  });
+
+  // CorpusFigureImages Powerup - the "Images" child of a figure Rem: the figure's images are
+  // drawn under it (widget figure_reference_popup), which is what a pin's popup shows.
+  await plugin.app.registerPowerup({
+    name: corpusFigureImagesPowerupName,
+    code: corpusFigureImagesPowerupCode,
+    description: 'Marks the "Images" Rem under a figure Rem of your corpus provider: the figure\'s images are shown under it.',
+    options: {
+      slots: [
+        {
+          code: corpusFigureStoredSlotCode,
+          name: 'Stored',
+          propertyType: PropertyType.TEXT,
+          hidden: true,
+          onlyProgrammaticModifying: true,
+        },
+      ],
+    },
   });
 
   // PdfAreaHighlight Powerup - marks an image-only PDF/HTML highlight, i.e. a

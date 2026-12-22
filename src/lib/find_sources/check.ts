@@ -50,15 +50,16 @@ paraphrased or shortened inside; you may only rejoin a word split across a line)
 what the claim needs: a sentence, a clause or a phrase; leave out cross-references, asides, \
 examples and other points. When the support sits in separate places, give each as its own \
 item, in passage order (they are shown joined with "[\u2026]"). Each item must make sense on \
-its own: keep what "these values", "it" or "such" refer to.
+its own: keep what "these values", "it" or "such" refer to. A formula is written between \\( and \\) \
+in LaTeX: copy it whole with them, never a part of it (in the JSON, every backslash is written twice).
 - "emphasis": up to 4 short phrases (at most 6 words each) inside the excerpts that carry the \
 point (the term, number, condition), copied exactly; shown in bold.
 - "key": optionally the single word or figure the point turns on most, inside one \
 "emphasis"; shown in bold italics. "" when none stands out.`;
 
 /**
- * Where the note sits, for Claude only (the search gets the descriptor chain alone,
- * lib/find_sources enqueueStatements): `context` = a descriptor's concept and the
+ * Where the note sits, for Claude (the search gets `context` alone, lib/find_sources
+ * enqueueStatements): `context` = the parent heading, or a descriptor's concept and the
  * descriptors above it, which complete the note; `outline` = a few Rems above that, up to
  * the document, as background.
  */
@@ -71,9 +72,9 @@ export const SETTING_RULES = `Where the note sits in the student's outline may b
 - OUTLINE PATH: the Rems above the note, outermost first, up to its document. Background \
 only, to tell what the note is about (a question under "Tug assistance in ice" is about ice \
 even when it does not say so); never a claim to check or a question to answer.
-- CONTEXT: the topic the note is a descriptor of (e.g. "Rebocadores com tubulão" above \
-"Não pode rebocar em que método?"). The note means nothing without it: read the note as \
-being about that topic.`;
+- CONTEXT: the topic the note is about: the concept it is a descriptor of, or the heading it \
+sits under (e.g. "Rebocadores com tubulão" above "Não pode rebocar em que método?"). The note \
+may mean nothing without it: read the note as being about that topic.`;
 
 /** The OUTLINE PATH and CONTEXT lines of a prompt, outermost first; none when not given. */
 export function settingLines(s: NoteSetting | undefined): string[] {
@@ -118,6 +119,7 @@ export function passageLines(
     pdfPage?: number;
     page?: number | null;
     sectionNumber?: string | null;
+    syllabus?: string | null;
     edital?: string | null;
     context?: string;
   },
@@ -127,6 +129,7 @@ export function passageLines(
     cite: p.book.cite || p.book.title,
     sectionNumber: p.sectionNumber,
     page: p.pdfPage ?? p.page,
+    syllabus: p.syllabus,
     edital: p.edital,
   });
   return ['', `[${k + 1}] ${where}`, p.context?.trim() || `\u201c${p.quote}\u201d`];

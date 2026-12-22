@@ -220,6 +220,26 @@ export const FORK_FEATURES = {
       'movedRep' (2026-12-07). Gated in
       repetition_history.tsx (the ↪ button) and below (its floating card). */
   historyMove: false,
+
+  // ---- 87789a0 sync (2026-12-23): upstream v1.0.257 – v1.0.316. The owner's "do as you
+  // recommend" that day: everything new off.
+  /** Super Light Mode (upstream v1.0.293, lib/super_light.ts): for a phone that runs out of
+      memory in the flashcard queue. No cache, and NO Incremental Rems in the queue at all — the
+      opposite of what this fork is used for. Off: lib/super_light.ts answers "off" without
+      asking RemNote, and its setting is not in FORK_IE_LAYOUT. Before switching it on: the
+      fork's own queue widgets (registerForkWidgets below) are registered in it too, and its
+      phone bar (card_info_bar_light) is denied with cardSurface. */
+  superLightMode: false,
+  /** "Toggle Text to Speech" (upstream v1.0.261, Opt+Shift+T): RemNote's own Text to Speech
+      powerup on the card on screen or the selected Rems. RemNote has it as /tts in the editor. */
+  textToSpeechToggle: false,
+  /** Which Incremental Rems a document's queue covers. Upstream's Light Mode (v1.0.295) reads a
+      quick scope: the document with its descendants, portals, sources, tagged Rems and backlinks —
+      but not the sources, tagged Rems and backlinks of the Rems INSIDE it, nor anything further
+      away. Off: the full scope, as in every version of this fork (four RemNote calls for every
+      Rem of the document, so a very large one takes longer to bring its first Incremental Rem).
+      Read in enterQueueInLightMode (register/events.ts). */
+  quickDocumentScope: false,
 } as const;
 
 /**
@@ -475,7 +495,8 @@ const GROUPS: GateGroup[] = [
     // 282e8e4 sync: + cluster_extra_detail (upstream v1.0.256, Card Cluster Extra Details) and
     // its stylesheet — no Card Cluster in the owner's knowledge base (2026-12-07); index.tsx
     // guards the tracker that drives the stylesheet, events.ts the cluster rating read-back.
-    widgets: ['card_info_bar', 'batch_card_priority', 'flashcard_repetition_history', 'import_scheduler_cards', 'cluster_extra_detail'],
+    // 87789a0 sync: + card_info_bar_light, the same bar as Super Light Mode draws it.
+    widgets: ['card_info_bar', 'card_info_bar_light', 'batch_card_priority', 'flashcard_repetition_history', 'import_scheduler_cards', 'cluster_extra_detail'],
     css: ['incremental-everything-card-info-bar-dock', 'incremental-everything-cluster-extra-detail'],
   },
   {
@@ -613,7 +634,9 @@ const GROUPS: GateGroup[] = [
     // and feedback bar. The Local Media Bridge's poller is guarded on this flag in index.tsx.
     commands: ['localize-external-media', 'localize-external-media-tree', 'cycle-image-size', 'upscale-image-chatgpt',
       // b01355e sync: Read aloud and Add pronunciation (text to speech through the bridge).
-      'read-aloud', 'add-pronunciation'],
+      'read-aloud', 'add-pronunciation',
+      // 87789a0 sync: the image upscaler's twin, with Claude drawing the figure again as an SVG.
+      'redraw-image-claude'],
     widgets: ['upscale_image_popup', 'image_size_confirm', 'image_size_feedback', 'read_aloud_popup'],
     css: ['pronunciation-mark'],
   },
@@ -665,10 +688,17 @@ const GROUPS: GateGroup[] = [
     enabled: FORK_FEATURES.corpusTools,
     // Registered only once the corpus provider answers (register/corpus_commands.ts, itself
     // guarded in index.tsx); listed so that a stray registration is dropped too.
-    commands: ['find-sources', 'check-statement', 'ask-your-sources', 'find-sources-in-tree', 'check-statements-in-tree', 'find-interference'],
-    widgets: ['find_sources_popup'],
-    // How a Find Sources "AI Note" looks; the AI Note powerup itself stays registered (T1).
-    css: ['ai-note-styling'],
+    commands: ['find-sources', 'check-statement', 'ask-your-sources', 'find-sources-in-tree', 'check-statements-in-tree', 'find-interference',
+      // 87789a0 sync: the provider's own reader, and its figures of the library's books.
+      'open-in-corpus-reader', 'follow-queue-in-corpus-reader', 'play-passage-in-corpus-reader',
+      'find-figure-in-corpus', 'send-image-to-corpus',
+      'link-figure-mentions', 'link-figure-mentions-in-tree', 'toggle-figure-link-suggestions'],
+    widgets: ['find_sources_popup',
+      'find_figure_popup', 'send_image_popup', 'link_figures_popup', 'figure_reference_popup',
+      'figure_view_popup', 'figure_suggest_float', 'figure_pin_hotspot'],
+    // How a Find Sources "AI Note" looks; the AI Note powerup itself stays registered (T1), and so
+    // do the three figure powerups (CorpusFigure, CorpusFiguresList, CorpusFigureImages).
+    css: ['ai-note-styling', 'corpus-figure-pin', 'corpus-figure-images-line'],
   },
   {
     enabled: FORK_FEATURES.audioPlaylist,
@@ -683,6 +713,11 @@ const GROUPS: GateGroup[] = [
     // 282e8e4 sync: the ↪ move's pick card (the ↪ button itself: repetition_history.tsx).
     enabled: FORK_FEATURES.historyMove,
     widgets: ['history_move_floating'],
+  },
+  {
+    // 87789a0 sync
+    enabled: FORK_FEATURES.textToSpeechToggle,
+    commands: ['toggle-text-to-speech'],
   },
 ];
 

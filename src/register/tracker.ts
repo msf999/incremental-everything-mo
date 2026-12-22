@@ -15,7 +15,7 @@ import { shouldUseLightMode } from '../lib/mobileUtils';
 import { runReviewJob, ReviewJob, IncRemCacheChanges, noteReviewJobsPickedUp, noteReviewJobFinished } from '../lib/incremental_rem/review_jobs'; // FORK: the two note* marks
 import { runIncRemTransferTail, IncRemTransferTailJob } from '../lib/incremental_rem/transfer';
 import { showNotice } from '../lib/notice';
-import { ReadAloudJob, runReadAloudJob } from '../lib/read_aloud';
+import { pendingBatchJobs, ReadAloudJob, runReadAloudJob } from '../lib/read_aloud';
 import { runUpscaleJob, UpscaleJob } from '../lib/upscale_image';
 import { ImageScanJob, runImageScanJob } from '../lib/image_scan';
 import { FindSourcesJob, FindSourcesWrite, runFindSourcesJob, runFindSourcesWrite } from '../lib/find_sources';
@@ -36,8 +36,13 @@ let incRemBatchActive = false;
 // same reason as incRemBatchActive: it must not be a reactive dependency.
 let bandColorsBumpedForWarmIncCache = false;
 
-export function registerIncrementalRemTracker(plugin: ReactRNPlugin) {
-  plugin.track(async (rp) => {
+export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { superLight?: boolean }) {
+  // Super Light Mode (lib/super_light.ts): no IncRem cache to load, and no IncRem in
+  // the queue to watch. The job watchers below stay: they write the Rem itself, and
+  // their cache steps are no-ops there (lib/incremental_rem/cache.ts).
+  const superLight = !!opts?.superLight;
+
+  if (!superLight) plugin.track(async (rp) => {
     // Use module-level variable (non-reactive) — does NOT create a reactive dependency.
     // This watcher will only re-run when actual rem data changes, not when the flag changes.
     if (incRemBatchActive) return;
@@ -87,7 +92,7 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin) {
   let pollCount = 0;
   const MAX_POLLS_PER_REM = 60; // 60 polls * 500ms = 30 seconds max per item
 
-  plugin.track(async (rp) => {
+  if (!superLight) plugin.track(async (rp) => {
     const isQueueActive = await rp.storage.getSession<boolean>(incrementalQueueActiveKey);
     const currentRemId = await rp.storage.getSession<string>(currentIncRemKey);
 
@@ -605,7 +610,8 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin) {
       // writer, which runs inside the cache lock (#44) and validates each upsert — instead of a
       // read-modify-write of the whole cache outside it. It also goes through writeIncRemCaches,
       // so the slim selection projection is updated with the full cache.
-      if (patchedIncRems.length > 0) {
+      // Not in Super Light Mode: the Rems written above are the only copy there.
+      if (patchedIncRems.length > 0 && !superLight) {
         await applyIncRemCacheChanges(plugin, new Map(patchedIncRems.map((r) => [r.remId, r])));
       }
 
@@ -797,6 +803,19 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin) {
   // by side, not in a drain loop, and WITHOUT plugin_operation_active: the user keeps
   // editing meanwhile, and the audio rem is an ordinary insert.
   const startedReadAloudJobs = new Set<string>();
+  // Batch Mode jobs (half price, minutes to hours) outlive a reload of RemNote: those still
+  // waiting on this device are picked up again at start.
+  // FORK (Deviation 13, 87789a0 sync): Read Aloud is off (FORK_FEATURES.mediaTools).
+  if (FORK_FEATURES.mediaTools) void pendingBatchJobs(plugin)
+    .then((jobs) => {
+      for (const job of jobs) {
+        if (startedReadAloudJobs.has(job.id)) continue;
+        startedReadAloudJobs.add(job.id);
+        console.log('[Tracker] readAloud batch job resumed for remId:', job.target.remId);
+        void runReadAloudJob(plugin, job);
+      }
+    })
+    .catch((err) => console.error('[Tracker] readAloud batch jobs not resumed:', err));
   plugin.track(async (rp) => {
     const queued = await rp.storage.getSession<ReadAloudJob[]>(pendingReadAloudJobsKey);
     if (!queued || queued.length === 0) return;
@@ -897,7 +916,7 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin) {
       await rem.removePowerup('cardPriority');
       // Patch the card-priority cache to evict the removed entry.
       const { updateCardPriorityCache } = await import('../lib/card_priority/cache');
-      await updateCardPriorityCache(plugin as any, remId);
+      await updateCardPriorityCache(plugin as any, remId, false, undefined, { reason: 'priority-removal' });
       // Signal card-priority display widgets to refresh.
       const { cardPriorityCacheRefreshKey } = await import('../lib/consts');
       await plugin.storage.setSession(cardPriorityCacheRefreshKey, Date.now());

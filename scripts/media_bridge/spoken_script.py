@@ -6,7 +6,9 @@ rems and skips as the Literal script, but formulas kept as LaTeX, italics as *x*
   - adapted: the whole note, content unchanged, made listenable (formulas and units in
     words, foreign terms marked, abbreviations expanded); with simplify_long_formulas (the
     popup's checkbox), a formula too long to follow by ear is said by what it computes and
-    depends on instead of symbol by symbol;
+    depends on instead of symbol by symbol, and a long table by what it gives, its pattern
+    and a few anchor values (LONG_FORMULAS + LONG_TABLES; the PSCPP Corpus Reader's audio
+    always adds both);
   - summary: a spoken summary of about a target number of words (the plugin sets it: a
     share of the note's length, capped by a maximum duration), plus the user's
     additional instructions. A summary more than 25 % over the target gets one retry
@@ -27,7 +29,10 @@ modes or {"adapted": ..., "summary": ...} (defaults: claude-sonnet-5-5 for adapt
 rewording job the format check catches; claude-opus-5-5 for summary, which has to judge
 what to keep; same model for the CLI and the API). "agyModel", same shape, is the
 Antigravity model (see `agy models`; default claude-sonnet-5-5-medium for adapted,
-none for summary); "" or null turns Antigravity off for that mode. A file
+none for summary); "" or null turns Antigravity off for that mode. "names": {"pt": {"Mesquita":
+"Mesquita: masculino (o autor)"}} gives, per language, the gender of names the note may mention, for when the
+script uses an article with them (the article stays optional): the ones found in the note go in the prompt
+(names_part). A file
 ~/.remnote-media-bridge/read-aloud-adapted.md or read-aloud-summary.md replaces that
 mode's task instructions (the script-format rules are always added).
 
@@ -101,6 +106,11 @@ A", C_{Th} is "C sub T h" / "C índice T h", r_0 is "r sub zero" / "r índice ze
 V_{corr} is "V sub corr" / "V índice corr", V_\\infty is "V sub infinity" / "V índice \
 infinito". Units are spelled out (kN: quilonewtons / \
 kilonewtons). Abbreviations a listener would not understand are expanded the first time.
+- A quotation of a book is introduced aloud by the book's or author's name ("Nayak says:", \
+"Nas palavras do Mesquita:"). Quotations of the same book that follow one another are \
+introduced once: name the book before the first, then read the others right after it, \
+each on its own line, without naming the book again. A quotation of another book, or the \
+note's own words in between, ends the run: the next quotation is introduced anew.
 - To quiz the listener: the question on one line, "[pause]" alone on the next line, then \
 the answer on its own line. The pause is the time to answer, so a question for the \
 listener is always followed by [pause] and its answer.
@@ -122,7 +132,7 @@ not in the note.""",
 }
 
 
-# Added to the Adapted task when the popup's "long formulas" checkbox is on.
+# Added to the Adapted task when the popup's "long formulas and tables" checkbox is on.
 LONG_FORMULAS = """\
 Long formulas are the one exception to keeping everything word for word. A listener \
 cannot follow a formula with an integral, a sum, nested fractions or more than about a \
@@ -137,6 +147,49 @@ guinada, somando a força ao longo do casco, sai proporcional a L ao quadrado, v
 função de a, vezes o cosseno de ômega índice e vezes t." Short formulas (F = m a, \
 k = 2 pi over L sub w) are still read in full."""
 
+# Added with LONG_FORMULAS (the same checkbox): a long table said by what it gives.
+LONG_TABLES = """\
+Long tables are not read out either. A listener cannot hold a grid of numbers, so a table \
+with more than about four rows of values, or more than about twelve numbers in all, is \
+never read row by row or cell by cell. Say instead, in one or two sentences, what it lists \
+against what, the range of its rows and columns, and the units; then the trend or pattern \
+the note gives or the values plainly show (what grows or falls with what), adding no \
+interpretation beyond that; then at most three values as anchors (the extremes, or a row \
+or value the note itself uses or names); and close by saying that the other values are in \
+the table ("the other values are in Table 2.7"). Still read in full: a short table (a few \
+rows of a few values), and a table of conditions whose rows are each a value and when it \
+applies, up to about ten rows, read as plain sentences. Example: for a table of C2 against \
+significant wave height (0.5 to 4 m) and ship length (75 m or less to 400 m), say "Table \
+two point seven gives C two for significant wave heights from half a metre to four metres \
+and ship lengths from 75 metres or less to 400 metres. C two grows with wave height and \
+falls with ship length: from zero for the longest ships in the lowest waves, to 0.40 for \
+ships of 75 metres or less in four-metre waves. The other values are in the table.\""""
+
+
+
+UPDATE_TASK = """\
+An audio of an earlier version of this note already exists, made from the script in <old_script>. The note has
+changed since. Write the script for the note as it is now by revising that script, not by writing a new one:
+- every line whose content the note still says stays word for word as it is (same words, prefix, marks and
+  punctuation): its audio is reused, so a changed comma or a better word costs a new recording;
+- change only the lines the note's changes touch; add lines for what is new, where it goes in the note; drop the
+  lines of what the note no longer says;
+- follow the rules above in the lines you change or add, as the old script does.\
+"""
+
+
+def update_part(old_script: str, old_source: str | None, source: str) -> str:
+    """The update's part of the prompt: the old script, and what changed in the note when its old outline is
+    known (the join map's "source")."""
+    import difflib
+    part = f"{UPDATE_TASK}\n\n<old_script>\n{old_script}\n</old_script>"
+    if old_source and old_source.strip():
+        diff = "\n".join(difflib.unified_diff(old_source.splitlines(), source.splitlines(), "note before",
+                                               "note now", n=2, lineterm=""))
+        part += ("\n\nWhat changed in the note since that script (a unified diff of its outline: - removed, "
+                 f"+ added):\n<changes>\n{diff or '(no change)'}\n</changes>")
+    return part
+
 
 def task_text(mode: str) -> str:
     custom = _tts().BRIDGE_HOME / f"read-aloud-{mode}.md"
@@ -148,24 +201,61 @@ def task_text(mode: str) -> str:
 
 def build_prompt(mode: str, source: str, lang: str, title: str,
                  target_words: int | None = None, instructions: str = "",
-                 simplify_long_formulas: bool = False) -> tuple[str, str]:
-    """(system, user) for one run."""
+                 simplify_long_formulas: bool = False, update_from: dict | None = None) -> tuple[str, str]:
+    """(system, user) for one run. `update_from` (adapted): {"script", "source"?}, the script an existing audio was
+    made from, to be revised rather than written anew."""
     language = LANG_NAME.get(lang, "the note's language")
     system = (f"You write scripts that are turned into speech.\n\n{SCRIPT_RULES}\n\n"
               f"Write in {language}, the note's language; a line the note writes in the other "
               "language keeps that language and its prefix.")
     parts = [task_text(mode)]
     if mode == "adapted" and simplify_long_formulas:
-        parts.append(LONG_FORMULAS)
+        parts += [LONG_FORMULAS, LONG_TABLES]
     if mode == "summary" and target_words:
         parts.append(f"Length: about {target_words} words, never more. Any questions and answers "
                      "asked for below count within it. Leave out the less important details to "
                      "fit; do not just shorten every sentence.")
     if mode == "summary" and instructions.strip():
         parts.append("Additional instructions from the student:\n" + instructions.strip())
+    if mode == "adapted" and update_from and (update_from.get("script") or "").strip():
+        parts.append(update_part(update_from["script"], update_from.get("source"), source))
+    names = names_part(source, lang)
+    if names:
+        parts.append(names)
     parts.append(f"The note{f' ({title})' if title else ''}, as an outline (indentation = "
                  f"structure):\n<note>\n{source}\n</note>")
     return system, "\n\n".join(parts)
+
+
+def names_part(source: str, lang: str) -> str:
+    """The gender of the names (books, people) the note mentions, for when the script uses an article with them:
+    tts.json "names": {"pt": {"Mesquita": "Mesquita: masculino (o autor)"}}. The article stays optional (a name alone
+    is often what the language writes: "Mesquita, seção 1.2:"); only the names found in the note go in, so the
+    writer does not guess a gender from the look of a name ("pela Mesquita")."""
+    try:
+        table = ((_tts().config().get("names") or {}).get((lang or "")[:2]) or {})
+    except Exception:  # noqa: BLE001 - no config: nothing to add
+        return ""
+    found, taken = {}, []
+    for key, how in sorted(table.items(), key=lambda kv: -len(kv[0])):   # "MSC.530(106)" before "MSC"
+        if not key:
+            continue
+        spans = [m.span() for m in re.finditer(r"(?<![\w.])" + re.escape(key) + r"(?![\w])", source or "")]
+        spans = [(a, b) for a, b in spans if not any(x <= a and b <= y for x, y in taken)]   # not inside a longer one
+        if not spans:
+            continue
+        taken += spans
+        # the name as the note writes it, when the table's entry is under another ("MSC.530(106) = MSC.530(ECDIS)")
+        found.setdefault(key, how if how.startswith(key + ":") else f"{key} = {how}")
+    if not found:
+        return ""
+    head = {"pt": ("O artigo não é obrigatório: cite pelo nome sozinho sempre que for o natural em português "
+                   "(\"Mesquita, seção 1.2:\", \"segundo Mesquita\"). Mas, quando usar artigo ou contração com um "
+                   "destes nomes (o/a, do/da, no/na, pelo/pela, ao/à), siga o gênero dado; nunca o adivinhe pela forma "
+                   "do nome. Uma citação marcada \"dito\" é lida assim, sem ler pontos, barras nem parênteses. "
+                   "Gênero: ")}.get((lang or "")[:2], "When you use one of these names with an article, use "
+                                                               "this form (the article itself stays optional): ")
+    return head + "; ".join(dict.fromkeys(found.values())) + "."
 
 
 def clean(text: str) -> str:
@@ -332,8 +422,10 @@ def agy_model_for(mode: str, config: dict) -> str | None:
 def write(mode: str, source: str, lang: str = "pt", title: str = "",
           target_words: int | None = None, instructions: str = "",
           key_set: dict | None = None, simplify_long_formulas: bool = False,
-          progress: Callable[[str], None] | None = None) -> dict:
-    """Outline -> {script, errors, via, model, costUsd, fallbackReason?, seconds}.
+          progress: Callable[[str], None] | None = None, update_from: dict | None = None) -> dict:
+    """Outline -> {script, errors, via, model, costUsd, fallbackReason?, seconds}; with `update_from` (adapted: the
+    old audio's script, and its note outline when known) the old script revised, plus "keptLines" (its lines
+    still there word for word) and "oldLines".
     Raises LLMError when neither the CLI nor the API answered."""
     if mode not in MODES:
         raise LLMError(f"unknown mode {mode!r}")
@@ -346,7 +438,7 @@ def write(mode: str, source: str, lang: str = "pt", title: str = "",
     agy_model = agy_model_for(mode, config)
     key = (tts.keys() if key_set is None else key_set).get("ANTHROPIC_API_KEY")
     system, user = build_prompt(mode, source, lang, title, target_words, instructions,
-                                simplify_long_formulas)
+                                simplify_long_formulas, update_from)
     started = time.time()
     cost = 0.0
     routes = (["antigravity"] if agy_model else []) + ["claude-cli"] + (["anthropic-api"] if key else [])
@@ -407,6 +499,10 @@ def write(mode: str, source: str, lang: str = "pt", title: str = "",
            "costUsd": round(cost, 3), "seconds": round(time.time() - started)}
     if fallback:
         out["fallbackReason"] = fallback
+    if mode == "adapted" and update_from and (update_from.get("script") or "").strip():
+        old = tts.script_lines(update_from["script"])
+        new = set(tts.script_lines(script))
+        out.update({"keptLines": sum(1 for l in old if l in new), "oldLines": len(old)})
     if res.get("truncated"):
         out["errors"] = out["errors"] + ["the answer was cut off at the length limit"]
     return out
@@ -420,7 +516,8 @@ def main() -> None:
     ap.add_argument("--words", type=int, help="summary target in words")
     ap.add_argument("--instructions", default="")
     ap.add_argument("--simplify-long-formulas", action="store_true",
-                    help="adapted: say long formulas by what they compute, not symbol by symbol")
+                    help="adapted: say long formulas by what they compute, not symbol by symbol, "
+                         "and long tables by what they give, not cell by cell")
     ap.add_argument("--prompt", action="store_true", help="print the prompt; no call")
     a = ap.parse_args()
     source = a.outline.read_text(encoding="utf-8")

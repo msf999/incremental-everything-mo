@@ -117,6 +117,7 @@ import { Button } from '../components/buttons/Button';
 import { getButtonStyles } from '../components/buttons/styles';
 import {
   allIncrementalRemKey,
+  allIncrementalRemSlimKey,
   powerupCode,
   activeHighlightIdKey,
   currentIncrementalRemTypeKey,
@@ -138,6 +139,7 @@ import { getIncrementalRemFromRem, handleNextRepetitionClick, handleNextRepetiti
 import { parseRotation, describeRotation, ROTATION_HELP } from '../lib/rotation'; // FORK (2026-11-14): Rotation in plain language
 import { removeIncrementalRemCache, updateIncrementalRemCache } from '../lib/incremental_rem/cache';
 import { IncrementalRem } from '../lib/incremental_rem';
+import type { SlimIncRem } from '../lib/incremental_rem/cache';
 import { percentileToHslColor, calculateRelativePercentile, calculateVolumeBasedPercentile, calculateWeightedShield } from '../lib/utils';
 import { getActivePdfForIncRem, findHTMLinRem, addPageToHistory, getPageHistory, getIncrementalReadingPosition, resolveSessionBookmarkCarry } from '../lib/pdfUtils';
 import { FORK_FEATURES } from '../lib/fork_gates';
@@ -178,14 +180,30 @@ export function AnswerButtons() {
   const [offsetUnit, setOffsetUnit] = useState<OffsetUnit>('days');
 
   // Separate lightweight trackers for UI state
-  const useLightMode = useTrackerPlugin(
+  // Undefined until the mode is known, so that neither list below is read for the
+  // wrong mode first.
+  const lightMode = useTrackerPlugin(
     async (rp) => await shouldUseLightMode(rp),
     []
-  ) || false;
+  );
+  const useLightMode = lightMode || false;
 
+  // Light Mode shows one figure from this list, the IncRem's rank in the KB, which
+  // needs only ids and priorities: the slim list, about a tenth of the full one's
+  // ~8 MB. This widget mounts again for every Incremental Rem in the queue. The cast
+  // holds because nothing reachable in Light Mode reads another field.
+  // (Ported from upstream v1.0.295 at the 87789a0 sync. Here the rank only colours the info
+  // bar's edge until the priority colour map exists.)
   const allIncRems = useTrackerPlugin(
-    (rp) => rp.storage.getSession<IncrementalRem[]>(allIncrementalRemKey),
-    []
+    async (rp) => {
+      if (lightMode === undefined) return undefined;
+      if (lightMode) {
+        const slim = await rp.storage.getSession<SlimIncRem[]>(allIncrementalRemSlimKey);
+        if (slim) return slim as IncrementalRem[];
+      }
+      return await rp.storage.getSession<IncrementalRem[]>(allIncrementalRemKey);
+    },
+    [lightMode]
   ) || [];
 
   const shouldDisplayShield = useIESetting(displayPriorityShieldId);

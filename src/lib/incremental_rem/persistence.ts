@@ -45,6 +45,7 @@
 import { RNPlugin, RemId } from '@remnote/plugin-sdk';
 import { IncrementalRem } from './types';
 import { FORK_FEATURES } from '../fork_gates'; // FORK (Deviation 13, 10297b3 sync)
+import { isSuperLightModeKnownActive } from '../super_light';
 
 /** Bump to invalidate every stored copy after a shape change. */
 export const INCREM_STORE_VERSION = 1;
@@ -104,6 +105,8 @@ export function markIncRemDirty(plugin: RNPlugin, remId: RemId): void {
   // FORK: nothing reads the dirty set while the warm start is off — skip its local-storage
   // flushes (this runs on the GlobalRemChanged hot path).
   if (!FORK_FEATURES.warmStartCache) return;
+  // No stored copy to keep honest in Super Light Mode (lib/super_light.ts).
+  if (isSuperLightModeKnownActive()) return;
   pendingDirty.add(remId);
   markedSinceSnapshot.add(remId);
   if (dirtyFlushTimer) return;
@@ -255,4 +258,17 @@ export async function clearPersistedIncRems(plugin: RNPlugin): Promise<void> {
   await plugin.storage.setLocal(metaKey(kbId), null);
   await plugin.storage.setLocal(rowsKey(kbId), null);
   await plugin.storage.setLocal(dirtyKey(kbId), []);
+}
+
+/**
+ * Super Light Mode: drops the copy a run outside the mode left on this device
+ * (~8 MB). Looks at the small meta key first, so it costs one read once it is gone.
+ */
+export async function clearPersistedIncRemStore(plugin: RNPlugin): Promise<void> {
+  const kbId = await currentKbId(plugin);
+  if (!kbId) return;
+  const meta = await plugin.storage.getLocal<IncRemStoreMeta>(metaKey(kbId));
+  if (!meta) return;
+  await clearPersistedIncRems(plugin);
+  console.log(`[IncRem store] Super Light Mode: dropped the stored copy (${meta.count} IncRems).`);
 }

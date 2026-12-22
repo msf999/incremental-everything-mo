@@ -1,5 +1,6 @@
 import { ReactRNPlugin, renderWidget, usePlugin, useTrackerPlugin } from '@remnote/plugin-sdk';
 import { withHoverTips } from '../components/HoverTipLayer';
+import { withSuperLightGuard } from '../components/SuperLightGuard';
 import React, { useState, useRef } from 'react';
 import { allIncrementalRemKey, popupDocumentIdKey, powerupCode, prioritySlotCode } from '../lib/consts';
 import { IncrementalRem } from '../lib/incremental_rem';
@@ -294,4 +295,4 @@ export function IncRemList() {
   );
 }
 
-renderWidget(withHoverTips(IncRemList));
+renderWidget(withHoverTips(withSuperLightGuard(IncRemList, 'Incremental Rem list')));

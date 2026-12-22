@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { allIncrementalRemSlimKey, currentDocumentIdKey, currentIncRemKey, popupDocumentIdKey, powerupCode } from '../lib/consts';
 import type { SlimIncRem } from '../lib/incremental_rem/cache';
 import { buildDocumentScope } from '../lib/scope_helpers';
+import { isSuperLightMode } from '../lib/super_light';
 import { generateAndStoreGraphData } from '../lib/priority_graph_data';
 import { PriorityDistributionGraphComponent } from './priority_distribution_graph';
 import { LocalVideoEditorPlayer } from '../components/LocalVideoEditorPlayer';
@@ -23,6 +24,10 @@ function IncRemCounter() {
   const counterData = useTrackerPlugin(
     async (rp) => {
       try {
+        // Super Light Mode keeps no IncRem cache to count from, and reading every
+        // descendant of each document opened is what the mode avoids.
+        if (await isSuperLightMode(rp)) return { due: 0, total: 0, documentId: null };
+
         await rp.storage.getSession(currentDocumentIdKey);
         // FORK (2026-11-14): in the queue, 🔄 Another item shows a different rem in the same
         // view and RemNote reuses this frame; re-read the document when the rem on screen changes.

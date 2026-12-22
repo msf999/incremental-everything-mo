@@ -234,6 +234,16 @@ In the [Menu Hub](Plugin-Widgets-Reference.md#menu-hub) opened from the queue's 
 - **[Find Interference](Source-Pins.md#find-interference)** — `quick: intf`
   What in your library the focused or selected note could be confused with (≈ similar but distinct: the same frame with another value or referent), and what contradicts it (≠, differences of scope included) or confirms it (=), sorted by Claude from the passages found; after review, written under the note as a dated Interference Check with pinned quotes, and `C` turns ≈ and ≠ rows into [discrimination cards](Source-Pins.md#discrimination-cards). Needs a corpus provider with semantic search and the Claude CLI.
 
+- **[Open in Corpus Reader](Corpus-Provider.md#op-open-in-reader)** — `quick: oir`
+- **[Follow the Queue in the Corpus Reader](Corpus-Provider.md#op-follow-queue)** — `quick: fqr`
+- **[Play the Passage in the Corpus Reader](Corpus-Provider.md#op-follow-queue)** — `Alt`/`Opt` + `Shift` + `P`, `quick: ppr`
+- **[Find Figure in Corpus](Corpus-Provider.md#op-find-figures)** — `quick: ffc`
+- **[Send Image to Corpus](Corpus-Provider.md#op-add-figure)** — `quick: sic`
+- **[Link Figure Mentions](Corpus-Provider.md#op-figure-mentions)** — `quick: lfm`
+- **[Link Figure Mentions in descendants](Corpus-Provider.md#op-figure-mentions)** — `quick: lfmd`
+- **[Suggest Figure Links when a document opens: on / off](Corpus-Provider.md#op-figure-mentions)** — `quick: sfl` (**s**uggest **f**igure **l**inks: the notice on opening a document and the panel while typing)
+  Opens your corpus provider's reader, in the browser, on the passage the focused Rem comes from: a PDF highlight, a note under a book's notes, an extract the reader made. Appears only when the provider has a reader.
+
 - **[Find Sources (by meaning) in descendants](Source-Pins.md#find-sources-in-descendants)** — `quick: fsqd`
   Find Sources on every statement under the focused or selected Rems (a summary or course document): lists read as one statement with their lead-in, headings and short labels left out, statements already pinned skipped; three at a time in the background, one review for the run.
 
@@ -253,6 +263,10 @@ In the [Menu Hub](Plugin-Widgets-Reference.md#menu-hub) opened from the queue's 
   Regenerates the focused Rem's image (each image in turn, front and back) at a higher resolution with ChatGPT's image model, then shows the original beside the result with an automatic check for changes. **Replace image** swaps the new image into the Rem in place; nothing changes until you press it. Keep the popup open while it works (about 45 seconds per image). Needs the **Local Media Bridge** setting, its helper and the Codex CLI signed in with a paid ChatGPT plan.
   📖 See [Local Media Bridge → Upscale an image with ChatGPT](Local-Media-Bridge.md#upscale).
 
+- <a id="redraw-image-as-svg-with-claude"></a>**Redraw image as SVG with Claude** — `quick: rdi`
+  Draws the focused Rem's diagram or graph (each image in turn, front and back) again as an SVG, sharp at any size, then shows the original beside the result with the same check as the upscale. It runs in the background (about a minute per image); **Replace image** swaps it into the Rem in place, and nothing changes until you press it. Not for photographs: Claude says so. Needs the **Local Media Bridge** setting, its helper (version 31), Claude Code signed in with your Claude account, and Google Chrome.
+  📖 See [Local Media Bridge → Redraw a diagram as SVG with Claude](Local-Media-Bridge.md#redraw).
+
 - <a id="read-aloud"></a>**Read aloud** — `quick: ra`
   Turns the focused Rem (or document) and everything under it into a spoken audio file and adds it as the Rem's first child, stored in RemNote. A popup shows the script to be spoken, editable, with three modes (**Literal**, **Adapted** by AI, or an AI **Summary** of the length you set), the engine and voice (Gemini TTS, Azure or ElevenLabs, with your own key) and the estimated duration and cost; nothing is paid for until **Generate**. Needs the **Local Media Bridge** setting and its helper (version 12).
   📖 See [Read Aloud](Read-Aloud.md).
@@ -261,7 +275,7 @@ In the [Menu Hub](Plugin-Widgets-Reference.md#menu-hub) opened from the queue's 
   Reads the focused or selected Rems aloud, front and back only (in the queue, the card on screen), plays the audio, and adds it as each Rem's first child, captioned 🔊, with the **Extra Card Detail** powerup and the plugin's **Pronunciation** powerup (a speaking-head icon). No popup; the suggested engine and a random voice. Needs the same setup as Read aloud.
   📖 See [Read Aloud → Add pronunciation](Read-Aloud.md#pronunciation).
 
-  *Upscale image with ChatGPT*, *Read aloud* and *Add pronunciation* are registered only while the **Local Media Bridge** setting is on.
+  *Upscale image with ChatGPT*, *Redraw image as SVG with Claude*, *Read aloud* and *Add pronunciation* are registered only while the **Local Media Bridge** setting is on.
 
 - <a id="audio-playlist"></a>**Audio Playlist: Play This Branch** — `quick: apb`
   Plays every audio under the selected Rems, the Rem with the cursor or the open document, one after the other, in a floating player that remembers where you stopped. With nothing to play under the cursor, the whole document plays.
@@ -341,6 +355,11 @@ Turn statements into [True or False cards](Utilities-True-or-False-Cards.md). Al
   **Multi-rem behavior:** if **every** selected rem is already tagged, the tag is **removed** from all; otherwise it is **added** to those that lack it (so a mixed selection becomes uniformly tagged).
 
   **Use Case:** During [Incremental Reading](IR-Flow--Reading-Extracting-and-Clozing.md), use this to signal that a snippet has already been read but wasn't important enough to make Incremental — it stays in place for archive or future consultation, and the de-emphasized styling tells you not to re-process it next time you're exposed to it.
+
+- <a id="toggle-text-to-speech"></a>**Toggle Text to Speech** (`Opt+Shift+T` / `Alt+Shift+T`)
+  Adds or removes RemNote's own **Text to Speech** powerup, the one behind the native `/tts` command, which works only in the editor and has no shortcut. This one also works **in the queue**, on the card or Incremental Rem on screen (or on the Rem selected in the previewer); in the editor it acts on the **selected Rems**, or on the focused Rem.
+  **Multi-rem behavior:** if every target already has the powerup it is removed from all of them; otherwise it is added where it is missing.
+  The powerup also covers everything below the Rem that carries it. When a Rem gets it from an ancestor, the command changes nothing and names that ancestor, so you can turn it off there.
 
 - **Tag Rems With Images** — `quick: img`
   Scans for images and tags each Rem that holds one with **`HasImage`** — so RemNote's native document filter can isolate them. Checks **front text and back text**, so an image on the back of a flashcard counts.

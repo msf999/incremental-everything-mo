@@ -90,7 +90,9 @@ export interface DueIncRemStats {
  * Buckets due IncRems by priority into [0-10, 11-30, 31-60, 61-100] (inclusive).
  * Priority is 0-100 (lower = more important).
  */
-export function getDueIncRemPriorityBuckets(dueIncRems: IncrementalRem[]): DueIncRemPriorityBuckets {
+export function getDueIncRemPriorityBuckets(
+  dueIncRems: ReadonlyArray<{ priority: number }>
+): DueIncRemPriorityBuckets {
   const buckets: DueIncRemPriorityBuckets = [0, 0, 0, 0];
   for (const rem of dueIncRems) {
     const p = rem.priority;
@@ -102,6 +104,12 @@ export function getDueIncRemPriorityBuckets(dueIncRems: IncrementalRem[]): DueIn
   return buckets;
 }
 
+const toDueStats = (dueIncRems: ReadonlyArray<{ priority: number }>): DueIncRemStats => ({
+  count: dueIncRems.length,
+  priorityBuckets: getDueIncRemPriorityBuckets(dueIncRems),
+  urgentCount: dueIncRems.filter((rem) => rem.priority < urgentPriorityLimit).length,
+});
+
 /**
  * Calculates due Incremental Rem stats (count + priority distribution) for the queue
  * counter, based on the current queue context.
@@ -111,7 +119,8 @@ export function getDueIncRemPriorityBuckets(dueIncRems: IncrementalRem[]): DueIn
  * @param sessionCache The pre-calculated session cache
  * @param isPriorityReviewDoc Whether this is a Priority Review Document
  * @param scopeForItemSelection The scope being used for item selection
- * @param performanceMode Current performance mode setting
+ * @param performanceMode The mode in effect ('full' or 'light'), not the setting: on a
+ *   phone or in the browser the setting can say Full while the plugin runs in Light Mode
  * @returns Count of due incremental rems plus their priority-bucket distribution
  */
 export async function calculateDueIncRemStats(
@@ -122,36 +131,54 @@ export async function calculateDueIncRemStats(
   scopeForItemSelection: RemId | null,
   performanceMode: string
 ): Promise<DueIncRemStats> {
-  const toStats = (dueIncRems: IncrementalRem[]): DueIncRemStats => ({
-    count: dueIncRems.length,
-    priorityBuckets: getDueIncRemPriorityBuckets(dueIncRems),
-    urgentCount: dueIncRems.filter((rem) => rem.priority < urgentPriorityLimit).length,
-  });
-
   // Priority Review Docs always calculate from scope
   if (isPriorityReviewDoc) {
-    const scopeRemIds = (await plugin.storage.getSession<RemId[]>(currentScopeRemIdsKey)) || [];
-    return toStats(
-      allIncRems.filter((rem) => scopeRemIds.includes(rem.remId) && Date.now() >= rem.nextRepDate)
-    );
+    const scope = new Set((await plugin.storage.getSession<RemId[]>(currentScopeRemIdsKey)) || []);
+    return getDueIncRemStats(allIncRems, scope);
   }
 
   // No scope means full KB
   if (!scopeForItemSelection) {
-    return toStats(sessionCache.dueIncRemsInKB);
+    return toDueStats(sessionCache.dueIncRemsInKB);
   }
 
   // Scoped queue - use cache in full mode, calculate in light mode
   if (performanceMode === 'full') {
-    return toStats(sessionCache.dueIncRemsInScope);
+    return toDueStats(sessionCache.dueIncRemsInScope);
   }
 
   // Light mode with scope - calculate manually
-  console.log('QUEUE ENTER: Light mode - manually calculating due IncRem stats...');
-  const scopeRemIds = (await plugin.storage.getSession<RemId[]>(currentScopeRemIdsKey)) || [];
-  const dueIncRems = scopeRemIds.length
-    ? allIncRems.filter((rem) => Date.now() >= rem.nextRepDate && scopeRemIds.includes(rem.remId))
-    : [];
-  console.log(`QUEUE ENTER: Light mode - found ${dueIncRems.length} due IncRems`);
-  return toStats(dueIncRems);
+  const scope = new Set((await plugin.storage.getSession<RemId[]>(currentScopeRemIdsKey)) || []);
+  return getDueIncRemStats(allIncRems, scope);
+}
+
+/**
+ * FORK (Deviation 9): what the queue counter shows, for these Incremental Rems: how many are due
+ * now (with a scope, only those in it), and their split by priority. The slim list has everything
+ * it needs, which is what the Light Mode queue entry reads (register/events.ts).
+ */
+export function getDueIncRemStats(
+  incRems: ReadonlyArray<{ remId: string; nextRepDate: number; priority: number }>,
+  scope?: ReadonlySet<string> | null,
+  now: number = Date.now()
+): DueIncRemStats {
+  return toDueStats(
+    incRems.filter((rem) => now >= rem.nextRepDate && (!scope || scope.has(rem.remId)))
+  );
+}
+
+/**
+ * How many of these Incremental Rems are due now; with a scope, only those in it.
+ * The scope is a Set: with an array, every IncRem searched the whole document's ids.
+ */
+export function countDueIncRems(
+  incRems: ReadonlyArray<{ remId: string; nextRepDate: number }>,
+  scope?: ReadonlySet<string> | null,
+  now: number = Date.now()
+): number {
+  let count = 0;
+  for (const rem of incRems) {
+    if (now >= rem.nextRepDate && (!scope || scope.has(rem.remId))) count++;
+  }
+  return count;
 }

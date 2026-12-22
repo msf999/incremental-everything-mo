@@ -17,6 +17,7 @@ import { IsolatedCardViewer } from '../components/IsolatedCardViewer';
 import { remToActionItemType } from '../lib/incremental_rem';
 import {
   incrementalQueueActiveKey,
+  queueIncRemShownKey,
   currentIncrementalRemTypeKey,
   forkPluginId,
   activeHighlightIdKey,
@@ -274,6 +275,14 @@ export function QueueComponent() {
     return () => {
       endIncRemEngagement(plugin);
     };
+  }, [remId, plugin]);
+
+  // Says which Incremental Rem the queue has just put on screen, once per mount. Follow the
+  // Queue in the Corpus Reader goes by it: QueueLoadCard names no Rem on an IncRem turn.
+  // FORK (Deviation 16): `remId`, the rem on screen — a 🔄 swap shows another one than ctx.remId.
+  useEffect(() => {
+    if (!remId) return;
+    plugin.storage.setSession(queueIncRemShownKey, { remId, at: Date.now() });
   }, [remId, plugin]);
 
   useEffect(() => {

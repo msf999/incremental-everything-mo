@@ -3,6 +3,7 @@
  * words the point turns on in bold, the single word or figure it hinges on in bold
  * italics. Emphasis only marks text; it never adds, drops or changes a word.
  */
+import { hasLatex, splitLatex } from '../corpus/latex';
 import { RichElement } from './placement';
 
 export interface QuoteSegment {
@@ -20,7 +21,7 @@ function find(text: string, phrase: string, from = 0): number {
 /**
  * The quote cut into plain, bold and bold-italic runs. Each `bold` phrase marks its
  * first occurrence; `key` marks an occurrence inside a bold run (else its first one).
- * Phrases that are not in the text are ignored.
+ * Phrases that are not in the text are ignored. A formula (\\( … \\)) is never cut: it stays whole in a plain run.
  */
 export function emphasisSegments(text: string, bold: string[] = [], key = ''): QuoteSegment[] {
   const b = new Array<boolean>(text.length).fill(false);
@@ -47,6 +48,12 @@ export function emphasisSegments(text: string, bold: string[] = [], key = ''): Q
       i.fill(true, chosen, chosen + k.length);
     }
   }
+  if (hasLatex(text)) {
+    for (const m of text.matchAll(/\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]/g)) {
+      b.fill(false, m.index, m.index! + m[0].length);
+      i.fill(false, m.index, m.index! + m[0].length);
+    }
+  }
   const out: QuoteSegment[] = [];
   for (let c = 0; c < text.length; c++) {
     const last = out[out.length - 1];
@@ -56,15 +63,27 @@ export function emphasisSegments(text: string, bold: string[] = [], key = ''): Q
   return out;
 }
 
-/** The segments as RemNote rich text: plain strings, and `{ i: 'm', b, l }` runs. */
+/** The segments as RemNote rich text: plain strings, `{ i: 'm', b, l }` runs, and `{ i: 'x' }` formulas (always inline, as in a quote). */
 export function segmentsToRichText(segments: QuoteSegment[]): RichElement[] {
-  return segments.map((s) =>
-    s.bold || s.italic ? { i: 'm', text: s.text, ...(s.bold ? { b: true } : {}), ...(s.italic ? { l: true } : {}) } : s.text
+  return segments.flatMap((s): RichElement[] =>
+    s.bold || s.italic
+      ? [{ i: 'm', text: s.text, ...(s.bold ? { b: true } : {}), ...(s.italic ? { l: true } : {}) }]
+      : splitLatex(s.text).map((piece) => ('latex' in piece ? { i: 'x', text: piece.latex } : piece.text))
   );
 }
 
 /** The note for a passage the exam does not ask for, in the note's language. */
 export const OUTSIDE_SYLLABUS = { pt: 'fora do edital', en: 'out of the exam syllabus' } as const;
+
+/**
+ * Whether the exam does not ask for this passage: the provider's `syllabus` (`in`,
+ * `section-out`, `book-out`), or, from providers written before it, `edital` (`sim`,
+ * `secao-fora`, `obra-fora`).
+ */
+export function isOutsideSyllabus(p: { syllabus?: string | null; edital?: string | null }): boolean {
+  if (p.syllabus) return p.syllabus !== 'in';
+  return !!p.edital && p.edital !== 'sim';
+}
 
 /**
  * The attribution the skills use: (cite, §x.y, PDF p. N; fora do edital). The section
@@ -75,11 +94,12 @@ export function attribution(p: {
   cite: string;
   sectionNumber?: string | null;
   page?: number | null;
+  syllabus?: string | null;
   edital?: string | null;
   lang?: 'pt' | 'en';
 }): string {
   const parts = [p.cite, p.sectionNumber ? `§${p.sectionNumber}` : '', p.page ? `PDF p. ${p.page}` : ''].filter(Boolean);
-  const outside = p.edital && p.edital !== 'sim' ? `; ${OUTSIDE_SYLLABUS[p.lang ?? 'pt']}` : '';
+  const outside = isOutsideSyllabus(p) ? `; ${OUTSIDE_SYLLABUS[p.lang ?? 'pt']}` : '';
   return `(${parts.join(', ')}${outside})`;
 }
 
