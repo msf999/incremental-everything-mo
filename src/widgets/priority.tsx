@@ -56,6 +56,7 @@ import * as _ from 'remeda';
 import { useIESettingOptional } from '../lib/settings';
 import { FORK_FEATURES } from '../lib/fork_gates';
 import { buildUnifiedRanking, scheduledCardCount, unifiedPercentileAt } from '../lib/unified_percentile';
+import { queueOfPath } from '../lib/queue_url'; // FORK (2026-12-23)
 
 type Scope = { remId: string | null; name: string; };
 type ScopeMode = 'all' | 'document';
@@ -715,10 +716,14 @@ function Priority() {
   // The practised document's Rems, as queue entry stored them (for a Priority Review
   // Document, the scope it was made from). None in the global queue or the editor.
   const lightScopeIds = useTrackerPlugin(
-    async (rp) =>
-      ranksAmongIncRems && inQueue
-        ? rp.storage.getSession<string[] | null>(priorityCalcScopeRemIdsKey)
-        : null,
+    async (rp) => {
+      if (!ranksAmongIncRems || !inQueue) return null;
+      // FORK (2026-12-23): `inQueue` goes by currentSubQueueIdKey, which outlives a queue left
+      // by navigation (Open, a link: no QueueExit), so in the editor the popup still ranked the
+      // Rem in the document practised last. The page's address settles it.
+      if (!queueOfPath(await rp.window.getURL()).inQueue) return null;
+      return rp.storage.getSession<string[] | null>(priorityCalcScopeRemIdsKey);
+    },
     [ranksAmongIncRems, inQueue]
   );
   const lightScopeSet = useMemo(

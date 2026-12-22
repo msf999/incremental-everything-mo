@@ -1132,6 +1132,13 @@ export function registerQueueEnterListener(
   // Fire-and-forget and idempotent: the handler resets session state before it
   // rebuilds, so the worst case if RemNote *did* deliver the event is that the
   // pre-calculation runs twice.
+  // FORK (2026-12-23, reproduced live): asked for first, before the wait below and before the
+  // prefetch trackers exist. The first thing those do after a restart is to mark the item on
+  // screen as seen, which writes the list anew from an empty memory: read after that, it held
+  // one item, and everything else this visit had shown was served again.
+  const seenBeforeRestart = plugin.storage
+    .getSession<RemId[]>(seenRemInSessionKey)
+    .catch((): RemId[] => []);
   void (async () => {
     try {
       const url = await plugin.window.getURL();
@@ -1174,7 +1181,7 @@ export function registerQueueEnterListener(
       // (10297b3 sync) All of them are read BEFORE queue entry re-runs and handed to it, because
       // upstream now primes the prefetch mid-handler — see restoreShown on runQueueEnter. None
       // of these keys is written by runQueueEnter itself.
-      const shown: RemId[] = (await plugin.storage.getSession<RemId[]>(seenRemInSessionKey)) || [];
+      const shown: RemId[] = [...((await seenBeforeRestart) || [])];
       const held = await plugin.storage.getSession<RemId | null>(queueHeldCandidateKey);
       if (held) shown.push(held);
       if ((await plugin.queue.getCurrentQueueScreenType()) === QueueItemType.Plugin) {

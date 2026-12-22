@@ -125,6 +125,12 @@ const DIALOG_ABOVE_FLOAT_CSS = (floatIframe: string) => `
     inset: 0;
     z-index: 59;
   }
+  /* FORK (2026-12-23): in RemNote 1.30.18 a plugin's popup is not in that portal but in
+     #Popup (fixed, z 20), beside the float's wrapper (z 50), so the priority popup still
+     opened behind the editor. Same layer as above. */
+  body:has(${floatIframe}) #Popup {
+    z-index: 59 !important;
+  }
 `;
 
 // A floating widget's wrapper is z-50, but the reader's Notes (z 12), Explain (z 20)
