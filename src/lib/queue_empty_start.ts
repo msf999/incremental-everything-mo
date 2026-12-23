@@ -46,9 +46,13 @@ const running = new Set<string>();
 /** Queues where a rescue found a card on screen: nothing left to rescue there. */
 const settled = new Set<string>();
 
+/** FORK (2026-12-23): counts queue enters and exits, for the rescues that outlive one. */
+let visits = 0;
+
 /** Called on queue enter and exit, alongside the prefetch reset. */
 export function resetEmptyQueueRescue() {
   settled.clear();
+  visits++; // FORK (2026-12-23)
 }
 
 /**
@@ -101,15 +105,29 @@ export function rescueEmptyQueueStart(
   if (running.has(key) || settled.has(key)) return;
   running.add(key);
   void (async () => {
-    const deadline = Date.now() + RESCUE_WINDOW_MS;
+    let deadline = Date.now() + RESCUE_WINDOW_MS;
     let pops = 0;
+    // FORK (2026-12-23, reproduced live, 3 of 3): every visit gets the full window and number of
+    // pops. Leaving the queue empties the buffer this loop waits for, so a rescue whose queue was
+    // left right after its first item appeared (two pops) waited on into the next visit — which
+    // cannot start one of its own while this one runs — and had one pop left for it, the empty
+    // one: the queue stayed on "You finished" with every Incremental Rem still due.
+    let visit = visits;
+    const renewed = () => {
+      if (visit === visits) return false;
+      visit = visits;
+      pops = 0;
+      deadline = Date.now() + RESCUE_WINDOW_MS;
+      return true;
+    };
     try {
       await sleep(SETTLE_MS);
-      while (Date.now() < deadline) {
+      while (Date.now() < deadline || renewed()) {
         if (!probe.answeredWithIncRem()) {
           // Nothing pending in RemNote yet. Pop only if the scoped buffer has
           // something for its trailing GetNextCard to hand over.
           const ready = await waitForPrimedPrefetch(plugin, info, deadline - Date.now());
+          if (renewed()) continue; // FORK (2026-12-23)
           if (!ready) return;
           if (!hasPrefetchedCandidate(info)) {
             // FORK (2026-12-07, review R3, reproduced live): an empty buffer is not "nothing due"
@@ -129,7 +147,7 @@ export function rescueEmptyQueueStart(
           if (screen === 'busy') settled.add(key);
           return;
         }
-        if (pops >= MAX_POPS) {
+        if (!renewed() && pops >= MAX_POPS) { // FORK (2026-12-23): `renewed`
           console.warn(`${LOG} still on the end screen after ${pops} pops; giving up.`);
           return;
         }
