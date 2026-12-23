@@ -172,6 +172,42 @@ export function registerExtractEditorHost(plugin: ReactRNPlugin) {
     const url = await plugin.window.getURL().catch(() => undefined);
     if (typeof url === 'string' && !isQueueUrl(url)) await closeExtractEditor(plugin);
   });
+  // FORK (2026-12-23, R-067, reproduced live): RemNote can close the panel by itself — Escape
+  // pressed while the PAGE has the focus, as after closing a popup over the panel — and tells
+  // nobody. The target stayed set, so the queue went on saying "Editing over the card" with no
+  // editor there, until ✓ Done or a wasted Ctrl+E. So while a target is set, ask whether its panel
+  // is still open. Two misses in a row on the same panel, and none in its first moments: the
+  // target is written before the panel opens, and the id stored until then is an old one's.
+  const WATCH_EVERY_MS = 400;
+  const WATCH_GRACE_MS = 1500;
+  let watching = 0;
+  const watchPanel = async (turn: number) => {
+    let misses = 0;
+    let lastId: string | undefined;
+    while (true) {
+      await new Promise((resolve) => setTimeout(resolve, WATCH_EVERY_MS));
+      if (turn !== watching) return;
+      const now = await target();
+      if (turn !== watching || !now) return;
+      if (Date.now() - now.at < WATCH_GRACE_MS) continue;
+      const floatId =
+        (await plugin.storage.getSession<string>(extractEditorFloatIdKey).catch(() => undefined)) || undefined;
+      // A call that fails says nothing about the panel: taken as open.
+      const isOpen = !!floatId && (await plugin.window.isFloatingWidgetOpen(floatId).catch(() => true));
+      misses = isOpen ? 0 : floatId === lastId ? misses + 1 : 1;
+      lastId = floatId;
+      if (misses < 2) continue;
+      if (turn !== watching) return;
+      console.log(LOG, 'the panel is gone without a word: back to the read-only view');
+      await closeExtractEditor(plugin, now.remId);
+      return;
+    }
+  };
+  plugin.track(async (rp) => {
+    const open = await rp.storage.getSession<ExtractEditorTarget>(extractEditorTargetKey);
+    const turn = ++watching;
+    if (open) void watchPanel(turn).catch((err) => console.warn(LOG, 'the watch on the panel stopped', err));
+  });
   // One left from before a plugin reload has no viewer under it any more.
   void closeExtractEditor(plugin);
 }

@@ -210,7 +210,7 @@ import {
   breakInlineListToChildren,
   restoreListRem,
 } from '../lib/listify';
-import { resolvePriorityTargets } from '../lib/priority_targets';
+import { havePriorityToSet, NO_PRIORITY_HERE_MESSAGE, resolvePriorityTargets } from '../lib/priority_targets'; // FORK: the first two
 import { toggleTextToSpeech } from '../lib/text_to_speech_toggle';
 // Static, not dynamic: any chunk a dynamic import() emits here is evaluated by
 // the RemNote index sandbox as a classic script and dies on `import.meta`.
@@ -242,6 +242,7 @@ import { copyTextToClipboard } from '../lib/clipboard';
 import { formatQueueDiagnostics } from '../lib/queue_diagnostics'; // FORK (2026-11-14)
 import { incRemPreviewWidgetId, incRemPreviewOpenKey, IncRemPreviewOpen, INC_REM_PREVIEW_FRESH_MS } from '../lib/consts'; // FORK (2026-11-14)
 import { queueStaleSkippedKey, queueRepeatSkippedKey, QueueStaleSkipped } from '../lib/consts'; // FORK (2026-12-07, review R1)
+import { incRemOnQueueScreen, settledIncRemOnQueueScreen } from '../lib/queue_item_on_screen'; // FORK (2026-12-23, R-029)
 // FORK (2026-11-21): Ctrl+E — the ✎ Edit panel over the queue card (Deviation 19).
 import { extractEditorTargetKey, extractEditorRequestKey, extractEditorRequestAckKey } from '../lib/consts';
 import type { ExtractEditorRequest } from '../lib/consts';
@@ -259,6 +260,11 @@ async function openPriorityPopupForTargets(
   widgetId: 'priority' | 'priority_light',
   remIds: string[]
 ) {
+  // FORK (2026-12-23, R-029): say so instead of opening an empty popup (lib/priority_targets.ts).
+  if (!(await havePriorityToSet(plugin, remIds))) {
+    await plugin.app.toast(NO_PRIORITY_HERE_MESSAGE);
+    return;
+  }
   // Clear stale targets first so a widget that mounts mid-write can never read
   // the previous command's selection.
   await plugin.storage.setSession('priorityPopupTargetRemId', undefined);
@@ -470,7 +476,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
         const currentQueueItem = await plugin.queue.getCurrentCard();
         let remId = currentQueueItem?.remId;
         if (!remId) {
-          remId = (await plugin.storage.getSession<string>(currentIncRemKey)) || undefined;
+          remId = await settledIncRemOnQueueScreen(plugin); // FORK (2026-12-23, R-029): only the one on screen
         }
         target = remId ? (await plugin.rem.findOne(remId)) || undefined : undefined;
       } else {
@@ -577,7 +583,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
         const currentQueueItem = await plugin.queue.getCurrentCard();
         let remId = currentQueueItem?.remId;
         if (!remId) {
-          remId = (await plugin.storage.getSession<string>(currentIncRemKey)) || undefined;
+          remId = await settledIncRemOnQueueScreen(plugin); // FORK (2026-12-23, R-029): only the one on screen
         }
         source = remId ? (await plugin.rem.findOne(remId)) || undefined : undefined;
       } else {
@@ -1490,7 +1496,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
           }
         } else {
           // No current native card, maybe our Incremental Rem view
-          const currentIncRemId = await plugin.storage.getSession<string>(currentIncRemKey);
+          const currentIncRemId = await settledIncRemOnQueueScreen(plugin); // FORK (2026-12-23, R-029)
           if (currentIncRemId) {
             if (selType === SelectionType.Rem && sel.remIds.includes(currentIncRemId)) {
               isTargetingQueueContext = true;
@@ -1506,8 +1512,10 @@ export async function registerCommands(plugin: ReactRNPlugin) {
             console.log('Found native card. remId:', remId);
           } else {
             console.log('Not a native card. Checking session storage for incremental rem...');
-            remId = await plugin.storage.getSession<string>(currentIncRemKey) || undefined;
-            console.log('remId from session storage (currentIncRemKey):', remId);
+            // FORK (2026-12-23, R-029): the one on screen — on RemNote's finished screen this opened
+            // for the last Incremental Rem shown, and right after a click for the one just left.
+            remId = await settledIncRemOnQueueScreen(plugin);
+            console.log('Incremental Rem on the queue screen:', remId);
           }
         } else {
           console.log('In flashcards view, but explicit selection detected. Using selection.');
@@ -3115,7 +3123,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
           if (card) {
             remId = card.remId;
           } else {
-            remId = (await plugin.storage.getSession<string>(currentIncRemKey)) || undefined;
+            remId = await settledIncRemOnQueueScreen(plugin); // FORK (2026-12-23, R-029)
           }
         } else {
           const focusedRem = await plugin.focus.getFocusedRem();
@@ -3193,7 +3201,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
             isTargetingQueueContext = true;
           }
         } else {
-          const currentIncRemId = await plugin.storage.getSession<string>(currentIncRemKey);
+          const currentIncRemId = await settledIncRemOnQueueScreen(plugin); // FORK (2026-12-23, R-029)
           if (currentIncRemId) {
             if (selType === SelectionType.Rem && sel && 'remIds' in sel && sel.remIds.includes(currentIncRemId)) {
               isTargetingQueueContext = true;
@@ -3208,7 +3216,9 @@ export async function registerCommands(plugin: ReactRNPlugin) {
             remId = card.remId;
             cardId = card._id;
           } else {
-            remId = await plugin.storage.getSession<string>(currentIncRemKey) || undefined;
+            // FORK (2026-12-23, R-029, reproduced live): on RemNote's finished screen this opened the
+            // history of the last Incremental Rem shown.
+            remId = await settledIncRemOnQueueScreen(plugin);
           }
         } else {
           // Explicitly focused on another editor element (like in Preview)
@@ -3267,7 +3277,10 @@ export async function registerCommands(plugin: ReactRNPlugin) {
         return;
       }
 
-      if (hasCards) {
+      // FORK (2026-12-23, R-025, reproduced live): not while that popup is switched off (cardSurface,
+      // Deviation 13): the command did nothing at all on a Rem with flashcards. A dismissed one goes on
+      // to its preserved history, any other to what lies below it or to the message at the end.
+      if (hasCards && FORK_FEATURES.cardSurface) {
         await plugin.widget.openPopup('flashcard_repetition_history', {
           remId: remId,
           cardId: cardId,
@@ -3305,7 +3318,11 @@ export async function registerCommands(plugin: ReactRNPlugin) {
         return;
       }
 
-      await plugin.app.toast('This Rem has no repetition history (no flashcards, not Incremental/Dismissed, and no such descendants).');
+      await plugin.app.toast(
+        FORK_FEATURES.cardSurface
+          ? 'This Rem has no repetition history (no flashcards, not Incremental/Dismissed, and no such descendants).'
+          : 'No Incremental history here: this Rem is not incremental, never was, and has no Incremental Rem below it.' // FORK (R-025)
+      );
     },
   });
 
@@ -3325,7 +3342,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
         const card = await plugin.queue.getCurrentCard();
         if (card?.remId) remId = card.remId;
         if (!remId) {
-          const cur = await plugin.storage.getSession<string>(currentIncRemKey);
+          const cur = await settledIncRemOnQueueScreen(plugin); // FORK (2026-12-23, R-029)
           if (cur) remId = cur;
         }
       } else {
@@ -3532,6 +3549,14 @@ export async function registerCommands(plugin: ReactRNPlugin) {
       let rem;
 
       if (isQueue) {
+        // FORK (2026-12-23, R-029): between two items a Dismiss is dropped, as Next and Skip are —
+        // the resolver below would wait and dismiss the item that is only just appearing. (Opt+X
+        // names its target here, and asks for a second press first.)
+        if (!explicit && !(await incRemOnQueueScreen(plugin)).settled) {
+          console.log('[Dismiss] dropped: the queue is between two items');
+          return;
+        }
+
         // Queue context: an explicit selection (previewer, sidebar, …) wins over
         // the queue item — see lib/queue_target.
         const target = explicit?.queueTarget ?? (await resolveQueueCommandTarget(plugin)); // FORK
@@ -3755,8 +3780,17 @@ export async function registerCommands(plugin: ReactRNPlugin) {
   // currentIncRemKey still names the last Incremental Rem shown (UPSTREAM_ISSUES #15).
   // Toasts and returns undefined when there is none.
   const incRemIdForQueueShortcut = async (): Promise<string | undefined> => {
-    if ((await plugin.queue.getCurrentQueueScreenType()) === QueueItemType.Plugin) {
-      const remId = await plugin.storage.getSession<string>(currentIncRemKey);
+    // FORK (2026-12-23, R-029, reproduced live): the item on screen, by RemNote's screen type, and
+    // whether it has settled — lib/queue_item_on_screen.ts has the three ways the name is wrong. A
+    // press while a button of the answer row is at work, or before the next item has said its
+    // name, is dropped like one during another shortcut (runQueueActionOnce): Skip clicked and
+    // Opt+T 50 ms later recorded a review of the item just skipped and took the next one away.
+    const { remId, settled } = await incRemOnQueueScreen(plugin);
+    if (!settled) {
+      console.log('[QueueShortcut] dropped: the queue is between two items');
+      return undefined;
+    }
+    if (remId) {
       // FORK (10297b3 sync, review): Reschedule and a Dismiss by keyboard now leave their item
       // BEFORE its change is written (a review job the tracker runs a moment later), and
       // currentIncRemKey keeps naming that item until the next one's widget has loaded. A
@@ -3764,7 +3798,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
       // that races the job's own write, and drop the item now on screen. While the Rem the key
       // names has a job that is waiting, running or just finished, the press is dropped — like
       // a press during another queue action (runQueueActionOnce).
-      if (remId && (await reviewJobStateFor(plugin, remId)) !== 'none') {
+      if ((await reviewJobStateFor(plugin, remId)) !== 'none') {
         console.log('[QueueShortcut] dropped: a review job is changing, or has just changed, the Rem the queue names');
         return undefined;
       }
@@ -3776,17 +3810,16 @@ export async function registerCommands(plugin: ReactRNPlugin) {
       // after the next item's frame appeared: it was skipped and its history unchanged). Dropped
       // the same way. (A press landing before the widget's advance is safe: an item's frame and
       // its pending advance are gone within ~20 ms of its removal — measured.)
-      if (remId) {
-        for (const key of [queueStaleSkippedKey, queueRepeatSkippedKey]) {
-          const left = await plugin.storage.getSession<QueueStaleSkipped | null>(key);
-          if (left && left.remId === remId && Date.now() - left.at < 1500) {
-            console.log('[QueueShortcut] dropped: the queue has just moved on by itself from the Rem it still names');
-            return undefined;
-          }
+      for (const key of [queueStaleSkippedKey, queueRepeatSkippedKey]) {
+        const left = await plugin.storage.getSession<QueueStaleSkipped | null>(key);
+        if (left && left.remId === remId && Date.now() - left.at < 1500) {
+          console.log('[QueueShortcut] dropped: the queue has just moved on by itself from the Rem it still names');
+          return undefined;
         }
-        return remId;
       }
-    } else if ((await plugin.queue.getCurrentCard())?.remId) {
+      return remId;
+    }
+    if ((await plugin.queue.getCurrentCard())?.remId) {
       await plugin.app.toast('This command works on Incremental Rems only — rate flashcards with RemNote’s own keys.');
       return undefined;
     }
@@ -4245,9 +4278,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
         // the queue is no card, so upstream finds nothing there and says "No Rem focused or
         // selected." on every one — take the Rem on screen, by the plugin-screen rule
         // (UPSTREAM_ISSUES.md #15 and #35; after 🔄, the one shown).
-        if (!primaryId && (await plugin.queue.getCurrentQueueScreenType()) === QueueItemType.Plugin) {
-          primaryId = (await plugin.storage.getSession<string>(currentIncRemKey)) ?? undefined;
-        }
+        if (!primaryId) primaryId = await settledIncRemOnQueueScreen(plugin); // (2026-12-23, R-029: once it has settled)
       } else {
         if (sel?.type === SelectionType.Rem && sel.remIds?.length === 1) primaryId = sel.remIds[0];
         else if (sel?.type === SelectionType.Text && sel.remId && source === 'live') primaryId = sel.remId;

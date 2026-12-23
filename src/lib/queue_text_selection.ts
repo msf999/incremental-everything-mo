@@ -1,0 +1,101 @@
+// lib/queue_text_selection.ts
+// FORK-ONLY (2026-12-23, R-036). The words selected in the queue, kept for Opt+X.
+//
+// RemNote's queue takes the focus back 20 ms after every click inside it (lib/extract_editor.ts has
+// that story), and what the SDK calls the selection goes with the focus: `plugin.editor.getSelection()`
+// answers from about 10 to 30 ms after the click and then says that nothing is selected, while the words
+// stay highlighted on the page. So Opt+X on a phrase in the queue's document saw no selection and asked
+// for a second press to dismiss the item, instead of extracting the phrase (seen live on RemNote 1.30.18,
+// 5 of 5; the selection stays only when words that are highlighted already are selected once more).
+//
+// So the selection is read while it lasts, and kept until
+//  - other text is clicked (RemNote then reports a caret, an empty range) or selected;
+//  - another item comes on screen;
+//  - Opt+X has used it;
+//  - a minute has passed: a click on an empty part of the page can take the highlight away without a
+//    word to plugins, so it must not be kept for ever;
+//  - its Rem no longer has those words.
+// A click on the answer row, on the plugin's own surfaces or on RemNote's header leaves the highlight
+// where it is, reports nothing, and so leaves what is kept here too (seen live).
+//
+// It lives in the module memory of the index widget, where the listener and the commands both run.
+
+import { AppEvents, RNPlugin, RichTextInterface, SelectionType, TextSelection } from '@remnote/plugin-sdk';
+import { queueItemChangedAt } from './queue_item_on_screen';
+
+const KEPT_MAX_MS = 60_000;
+/** How long after a selection event the words are looked for, and how often. */
+const LOOK_MAX_MS = 80;
+const LOOK_STEP_MS = 3;
+
+interface Point {
+  path: number;
+  offset: number;
+}
+/** What RemNote sends with the event: where the selection is (not in which Rem); empty when only the focus moved. */
+type SelectionEvent = { anchor?: Point; focus?: Point } | undefined;
+
+let kept: { selection: TextSelection; at: number } | null = null;
+/** Where the words selected last are, as RemNote's event gives it; null for a caret. */
+let place: string | null = null;
+/** They have been extracted: the same words reported once more are not selected anew. */
+let used = false;
+let looking = false;
+
+export function registerQueueWordsTracking(plugin: RNPlugin): void {
+  plugin.event.addListener(AppEvents.EditorSelectionChanged, undefined, (event: SelectionEvent) => {
+    const { anchor, focus } = event ?? {};
+    if (!anchor || !focus) return;
+    const now = `${anchor.path}:${anchor.offset}-${focus.path}:${focus.offset}`;
+    const isCaret = anchor.path === focus.path && anchor.offset === focus.offset;
+    // The same words are reported again and again while the focus goes back and forth.
+    if (!isCaret && now === place && (kept || used)) return;
+    place = isCaret ? null : now;
+    kept = null;
+    used = false;
+    if (place && !looking) void look(plugin);
+  });
+}
+
+async function look(plugin: RNPlugin): Promise<void> {
+  looking = true;
+  try {
+    let wanted = place;
+    let until = Date.now() + LOOK_MAX_MS;
+    while (place && Date.now() < until) {
+      const answer = await plugin.editor.getSelection().catch(() => undefined);
+      if (place !== wanted) {
+        // Another selection meanwhile (a drag goes through many): this answer may be the old one's.
+        wanted = place;
+        until = Date.now() + LOOK_MAX_MS;
+        continue;
+      }
+      if (answer?.type === SelectionType.Text && answer.range.start !== answer.range.end) {
+        kept = { selection: answer, at: Date.now() };
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, LOOK_STEP_MS));
+    }
+  } finally {
+    looking = false;
+  }
+}
+
+const plain = (text: RichTextInterface | undefined): string =>
+  (text ?? []).map((item: any) => (typeof item === 'string' ? item : item.i === 'm' ? item.text || '' : '')).join('');
+
+/** The words highlighted in the item on screen, when RemNote itself no longer knows of them. */
+export async function wordsSelectedInQueue(plugin: RNPlugin): Promise<TextSelection | undefined> {
+  const now = kept;
+  if (!now || Date.now() - now.at > KEPT_MAX_MS || now.at < queueItemChangedAt()) return undefined;
+  const words = plain(now.selection.richText);
+  const rem = await plugin.rem.findOne(now.selection.remId);
+  if (!words || !rem || !(plain(rem.text).includes(words) || plain(rem.backText).includes(words))) return undefined;
+  return now.selection;
+}
+
+/** They have been extracted. */
+export function forgetWordsSelectedInQueue(): void {
+  kept = null;
+  used = true;
+}

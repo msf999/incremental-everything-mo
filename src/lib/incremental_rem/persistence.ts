@@ -56,6 +56,7 @@ export const INCREM_MAX_WARM_STORE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const ROWS_KEY_PREFIX = 'increm-store-rows';
 const META_KEY_PREFIX = 'increm-store-meta';
 const DIRTY_KEY_PREFIX = 'increm-store-dirty';
+const UPDATED_AT_KEY_PREFIX = 'increm-store-updated-at'; // FORK (2026-12-23, R-041 lead a)
 
 /** At most one dirty-set flush per this interval (a throttle, not a debounce). */
 const DIRTY_FLUSH_THROTTLE_MS = 5000;
@@ -73,6 +74,13 @@ export interface IncRemStoreMeta {
 export interface LoadedIncRemStore {
   meta: IncRemStoreMeta;
   byRem: Map<RemId, IncrementalRem>;
+  /**
+   * FORK (2026-12-23, R-041 lead a): the `updatedAt` each stored entry's Rem had when it was read;
+   * null for a copy written before 1.0.318. `updatedAt` is the clock of the device that made the
+   * change, so "newer than my last sync" misses a review made offline elsewhere before this
+   * device's last start and synced after it. "Not the value I stored" does not.
+   */
+  updatedAt: Map<RemId, number> | null;
 }
 
 async function currentKbId(plugin: RNPlugin): Promise<string | null> {
@@ -86,6 +94,7 @@ async function currentKbId(plugin: RNPlugin): Promise<string | null> {
 const rowsKey = (kbId: string) => `${ROWS_KEY_PREFIX}::${kbId}`;
 const metaKey = (kbId: string) => `${META_KEY_PREFIX}::${kbId}`;
 const dirtyKey = (kbId: string) => `${DIRTY_KEY_PREFIX}::${kbId}`;
+const updatedAtKey = (kbId: string) => `${UPDATED_AT_KEY_PREFIX}::${kbId}`; // FORK
 
 // ── Dirty set ───────────────────────────────────────────────────────────────
 
@@ -93,6 +102,8 @@ const dirtyKey = (kbId: string) => `${DIRTY_KEY_PREFIX}::${kbId}`;
 let pendingDirty = new Set<RemId>();
 /** Marked in this realm since the current load took its snapshot of the stored set. */
 let markedSinceSnapshot = new Set<RemId>();
+/** FORK (2026-12-23, R-061): marked in this realm since the last catch-up pass (cache.ts). */
+let markedSinceCatchUp = new Set<RemId>();
 let dirtyFlushTimer: ReturnType<typeof setTimeout> | null = null;
 let lastDirtyFlush = 0;
 
@@ -109,6 +120,7 @@ export function markIncRemDirty(plugin: RNPlugin, remId: RemId): void {
   if (isSuperLightModeKnownActive()) return;
   pendingDirty.add(remId);
   markedSinceSnapshot.add(remId);
+  markedSinceCatchUp.add(remId); // FORK (2026-12-23, R-061)
   if (dirtyFlushTimer) return;
   const wait = Math.max(0, DIRTY_FLUSH_THROTTLE_MS - (Date.now() - lastDirtyFlush));
   dirtyFlushTimer = setTimeout(() => {
@@ -118,6 +130,16 @@ export function markIncRemDirty(plugin: RNPlugin, remId: RemId): void {
       console.error('[IncRem store] dirty-set flush failed:', err)
     );
   }, wait);
+}
+
+/**
+ * FORK (2026-12-23, R-061): the ids marked since this was last asked. A hand edit of a property row
+ * changes a child of the Incremental Rem and not its `updatedAt`, so the catch-up pass needs them.
+ */
+export function takeMarkedSinceCatchUp(): Set<RemId> {
+  const marked = markedSinceCatchUp;
+  markedSinceCatchUp = new Set();
+  return marked;
 }
 
 /** Merges this realm's pending ids into the stored set (never overwrites it). */
@@ -211,7 +233,9 @@ export async function loadPersistedIncRems(plugin: RNPlugin): Promise<LoadedIncR
   if (unfit > 0) {
     console.warn(`[IncRem store] ${unfit} stored entr${unfit === 1 ? 'y does' : 'ies do'} not fit the current shape — read afresh.`);
   }
-  return { meta, byRem };
+  // FORK (2026-12-23, R-041 lead a)
+  const updatedAt = await plugin.storage.getLocal<Record<RemId, number>>(updatedAtKey(kbId));
+  return { meta, byRem, updatedAt: updatedAt ? new Map(Object.entries(updatedAt)) : null };
 }
 
 /**
@@ -223,6 +247,7 @@ export async function loadPersistedIncRems(plugin: RNPlugin): Promise<LoadedIncR
  * @param syncedAt when the load STARTED reading, so anything changed while it ran
  *   is re-read next time.
  * @param dirtySnapshot the ids the load re-read, cleared from the stored set.
+ * @param updatedAt FORK (2026-12-23): each tagged Rem's `updatedAt` as the load saw it.
  */
 export async function persistIncRemStore(
   plugin: RNPlugin,
@@ -230,7 +255,8 @@ export async function persistIncRemStore(
   count: number,
   builtAt: number,
   syncedAt: number,
-  dirtySnapshot: Set<RemId>
+  dirtySnapshot: Set<RemId>,
+  updatedAt: Map<RemId, number>
 ): Promise<void> {
   const startedAt = Date.now();
   const kbId = await currentKbId(plugin);
@@ -240,6 +266,9 @@ export async function persistIncRemStore(
   }
 
   if (entries) await plugin.storage.setLocal(rowsKey(kbId), entries);
+  // FORK (2026-12-23): after the entries. Cut off between the two, the next load finds values that
+  // do not match and reads those Rems again; the other way round it would trust old entries.
+  await plugin.storage.setLocal(updatedAtKey(kbId), Object.fromEntries(updatedAt));
   const meta: IncRemStoreMeta = { version: INCREM_STORE_VERSION, kbId, builtAt, syncedAt, count };
   await plugin.storage.setLocal(metaKey(kbId), meta);
   // Only after the copy is written: these ids are represented in it now.
@@ -257,6 +286,7 @@ export async function clearPersistedIncRems(plugin: RNPlugin): Promise<void> {
   if (!kbId) return;
   await plugin.storage.setLocal(metaKey(kbId), null);
   await plugin.storage.setLocal(rowsKey(kbId), null);
+  await plugin.storage.setLocal(updatedAtKey(kbId), null); // FORK (2026-12-23)
   await plugin.storage.setLocal(dirtyKey(kbId), []);
 }
 

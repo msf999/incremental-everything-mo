@@ -587,6 +587,11 @@ export const queueRepeatSkippedKey = 'queue-repeat-skipped';
 // corrects that item's cache entry (lib/queue_prefetch.ts).
 export const queueStaleSkippedKey = 'queue-stale-skipped';
 export type QueueStaleSkipped = { remId: string; at: number };
+// FORK (2026-12-23, R-029): the Rem a button of the answer row is working on, from the click until
+// the action ends (null after it). The row runs in another frame than the shortcuts, whose
+// in-flight guard cannot see it; lib/queue_item_on_screen.ts reads this.
+export const queueRowActionKey = 'queue-row-action';
+export type QueueRowAction = { remId: string; at: number };
 // Same arrangement for cluster_extra_detail: the widget sets the key while it draws
 // the tested cluster member's Extra Card Details, and index.tsx hides RemNote's own.
 export const clusterExtraDetailCssId = 'incremental-everything-cluster-extra-detail';

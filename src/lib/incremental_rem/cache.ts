@@ -8,8 +8,10 @@ import {
   loadPersistedIncRems,
   persistIncRemStore,
   snapshotIncRemDirtySet,
+  takeMarkedSinceCatchUp, // FORK (2026-12-23, R-061)
 } from './persistence';
 import { isSuperLightMode } from '../super_light';
+import { isOperationSuppressed } from '../operation_suppression'; // FORK (2026-12-23, R-061)
 
 /**
  * The only fields queue item selection actually uses. See
@@ -196,6 +198,8 @@ export async function updateIncrementalRemCache(
   });
 }
 
+type IncRemCacheChangeMap = Map<string, IncrementalRem | null>; // FORK (2026-12-23)
+
 /**
  * Applies several cache changes with one read and one write — an IncRem to
  * upsert, or `null` to remove it. For a caller that changes many rems at once
@@ -204,9 +208,10 @@ export async function updateIncrementalRemCache(
  */
 export async function applyIncRemCacheChanges(
   plugin: RNPlugin,
-  changes: Map<string, IncrementalRem | null>
+  // FORK (2026-12-23, R-061): or a function that decides them from the list as it is INSIDE the lock.
+  decide: IncRemCacheChangeMap | ((current: IncrementalRem[]) => IncRemCacheChangeMap)
 ): Promise<void> {
-  if (changes.size === 0) return;
+  if (typeof decide !== 'function' && decide.size === 0) return;
   if (await isSuperLightMode(plugin)) return;
   // FORK (10297b3 sync): the same two guards the fork's single-entry writers have.
   // (#44) It shares the write chain — this is one more read-modify-write of the same key,
@@ -217,6 +222,8 @@ export async function applyIncRemCacheChanges(
   return withCacheLock(async () => {
     const allRems: IncrementalRem[] =
       (await plugin.storage.getSession(allIncrementalRemKey)) || [];
+    const changes = typeof decide === 'function' ? decide(allRems) : decide;
+    if (changes.size === 0) return;
     const upserts: IncrementalRem[] = [];
     const skipped = new Set<string>();
     for (const [remId, entry] of changes) {
@@ -371,12 +378,24 @@ async function tryWarmLoad(
     return null;
   }
 
+  // FORK (2026-12-23, R-041 lead a): by value where the copy has one (persistence.ts, `updatedAt`);
+  // upstream's rule for a copy written before that.
+  const changedSinceCopy = (rem: PluginRem): boolean => {
+    if (typeof rem.updatedAt !== 'number') return false;
+    const stored = store.updatedAt?.get(rem._id);
+    return stored !== undefined ? rem.updatedAt !== stored : rem.updatedAt > store.meta.syncedAt;
+  };
+  // FORK (R-041 lead b): a priority that could not be read from its slot when the copy was made (a
+  // start-up while RemNote was still syncing, say) was served from the copy for up to a week.
+  const readPoorly = (rem: PluginRem): boolean =>
+    (store.byRem.get(rem._id)!.prioritySource ?? 'slot') !== 'slot';
+
   const reusable: PluginRem[] = [];
   const mustRead: PluginRem[] = [];
   for (const rem of taggedRem) {
     if (!store.byRem.has(rem._id)) mustRead.push(rem); // made incremental since the copy
     else if (dirty.has(rem._id)) mustRead.push(rem); // changed while the plugin was running
-    else if (typeof rem.updatedAt === 'number' && rem.updatedAt > store.meta.syncedAt) mustRead.push(rem);
+    else if (changedSinceCopy(rem) || readPoorly(rem)) mustRead.push(rem); // FORK
     else reusable.push(rem);
   }
 
@@ -445,12 +464,26 @@ export async function loadIncrementalRemCache(
     console.log('[IncRem Cache] Super Light Mode: no IncRem cache on this device.');
     return [];
   }
+  loadsRunning++; // FORK (2026-12-23, R-061): no catch-up pass meanwhile
+  try {
+    return await loadIncRems(plugin, opts);
+  } finally {
+    loadsRunning--;
+  }
+}
+
+/** FORK (2026-12-23): the load itself, upstream's body of loadIncrementalRemCache. */
+async function loadIncRems(plugin: ReactRNPlugin, opts?: { forceCold?: boolean }): Promise<IncrementalRem[]> {
   console.log('[IncRem Cache] Loading started...' + (opts?.forceCold ? ' (FORCED COLD)' : ''));
   // Taken before anything is read, so a change made while the load runs is newer
   // than syncedAt and gets re-read next time.
   const startTime = Date.now();
   const powerup = await plugin.powerup.getPowerupByCode(powerupCode);
   const taggedRem = (await powerup?.taggedRem()) || [];
+  // FORK (2026-12-23, R-061): as they are BEFORE the reads below, so that a change made meanwhile
+  // shows as one afterwards.
+  const updatedAt = new Map<string, number>();
+  for (const rem of taggedRem) if (typeof rem.updatedAt === 'number') updatedAt.set(rem._id, rem.updatedAt);
   // FORK (Deviation 13, 10297b3 sync): the warm start is off unless FORK_FEATURES.warmStartCache
   // — see that flag for why (a priority changed on another device leaves no trace here).
   const dirty = FORK_FEATURES.warmStartCache
@@ -480,6 +513,7 @@ export async function loadIncrementalRemCache(
   knownIncRemIds.clear();
   for (const r of updatedAllRem) knownIncRemIds.add(r.remId);
   knownIncRemIdsPopulated = true;
+  updatedAtWhenRead = new Map(updatedAt); // FORK (2026-12-23, R-061)
 
   const elapsed = Date.now() - startTime;
   console.log(
@@ -493,10 +527,129 @@ export async function loadIncrementalRemCache(
   const builtAt = warm ? warm.builtAt : startTime;
   const entriesToWrite = warm && !warm.changed ? null : updatedAllRem;
   setTimeout(() => {
-    persistIncRemStore(plugin, entriesToWrite, updatedAllRem.length, builtAt, startTime, dirty).catch((err) =>
+    persistIncRemStore(plugin, entriesToWrite, updatedAllRem.length, builtAt, startTime, dirty, updatedAt).catch((err) =>
       console.error('[IncRem store] persist failed:', err)
     );
   }, PERSIST_DELAY_MS);
 
   return updatedAllRem;
+}
+
+// ── Catching up ─────────────────────────────────────────────────────────────
+// FORK (2026-12-23, R-061 and R-068, both reproduced live).
+//
+// The cache is loaded once, at start-up, and from then on kept by whoever writes a Rem HERE. What
+// changes without this plugin writing it never reached it before the next start:
+//  - a review, a new Incremental Rem or a dismissal on another device. RemNote fires no event for
+//    the synced Rem (measured with two sessions: GlobalRemChanged came for the two Daily Documents
+//    only), so a listener cannot help. The item went on counting as due, or was never offered;
+//  - a deleted Rem, a tag taken off or put on by hand, a property row edited by hand;
+//  - a write lost between two frames (the lock above covers one frame).
+//
+// The list of tagged Rems arrives in one call with each Rem's `updatedAt` (about 30 ms for 1,650 of
+// them), and that value moves with every review and priority change, synced ones included. So a pass
+// costs that call, plus the slots of the Rems whose value is not the one last read. It is compared
+// for being different, not newer: it is the other device's clock.
+
+/** Each tagged Rem's `updatedAt` as of the last time its slots were read into the cache here. */
+let updatedAtWhenRead = new Map<string, number>();
+let loadsRunning = 0;
+let catchUpRunning = false;
+
+/** A history entry this young may belong to a write still under way in another frame. */
+const CATCH_UP_IN_FLIGHT_MS = 60_000;
+
+const lastEntryAt = (r: IncrementalRem): number => r.history?.[r.history.length - 1]?.date ?? 0;
+
+/**
+ * Brings the cache up to date with the Rems themselves. In the index widget only, whose load it
+ * continues; does nothing before that load, during one, or while a plugin job is writing.
+ */
+export async function catchUpIncRemCache(plugin: RNPlugin, why: string): Promise<void> {
+  if (!knownIncRemIdsPopulated || loadsRunning > 0 || catchUpRunning) return;
+  catchUpRunning = true;
+  const startedAt = Date.now();
+  try {
+    if ((await isSuperLightMode(plugin)) || (await isOperationSuppressed(plugin))) return;
+
+    // The cached ids first and the tagged Rems second: a Rem made incremental in between is then
+    // read, never taken for one that has lost its tag.
+    const cachedIds = new Set(
+      ((await plugin.storage.getSession<SlimIncRem[]>(allIncrementalRemSlimKey)) || []).map((r) => r.remId)
+    );
+    const powerup = await plugin.powerup.getPowerupByCode(powerupCode);
+    const tagged = (await powerup?.taggedRem()) || [];
+    if (tagged.length === 0) return; // RemNote is not ready; not a knowledge base without any
+
+    const marked = takeMarkedSinceCatchUp();
+    const toRead = tagged.filter(
+      (rem) => !cachedIds.has(rem._id) || marked.has(rem._id) || rem.updatedAt !== updatedAtWhenRead.get(rem._id)
+    );
+
+    // Cached and no longer tagged: asked one by one, so that a list RemNote cut short removes nothing.
+    const taggedIds = new Set(tagged.map((rem) => rem._id));
+    const missing = [...cachedIds].filter((id) => !taggedIds.has(id));
+    const gone = new Set<string>();
+    await mapWithConcurrency(missing, LOAD_CONCURRENCY, async (id) => {
+      const rem = await plugin.rem.findOne(id);
+      if (!rem || !(await rem.hasPowerup(powerupCode))) gone.add(id);
+    });
+
+    const fresh = await readIncRems(plugin, toRead);
+    if (loadsRunning > 0) return; // a full load started meanwhile and will replace everything
+
+    const startOfToday = new Date().setHours(0, 0, 0, 0);
+    const underWay = new Set<string>();
+    let updated = 0;
+    let added = 0;
+    let removed = 0;
+    await applyIncRemCacheChanges(plugin, (current) => {
+      const cached = new Map(current.map((r) => [r.remId, r]));
+      const changes: IncRemCacheChangeMap = new Map();
+      for (const entry of fresh) {
+        const old = cached.get(entry.remId);
+        if (old && lastEntryAt(old) > lastEntryAt(entry) && lastEntryAt(old) > startedAt - CATCH_UP_IN_FLIGHT_MS) {
+          underWay.add(entry.remId); // written here just now, after our read: the cache is ahead
+          continue;
+        }
+        if (old && sameEntry(old, entry, startOfToday)) continue;
+        changes.set(entry.remId, entry);
+        if (old) updated++;
+        else added++;
+      }
+      for (const id of gone) {
+        if (!cached.has(id)) continue;
+        changes.set(id, null);
+        removed++;
+      }
+      return changes;
+    });
+
+    const readIds = new Set(fresh.map((r) => r.remId));
+    for (const rem of toRead) {
+      if (readIds.has(rem._id) && !underWay.has(rem._id) && typeof rem.updatedAt === 'number') {
+        updatedAtWhenRead.set(rem._id, rem.updatedAt);
+      }
+    }
+    for (const id of gone) updatedAtWhenRead.delete(id);
+
+    if (updated + added + removed > 0) {
+      console.log(
+        `[IncRem Cache] Caught up (${why}): ${updated} changed, ${added} new, ${removed} no longer incremental ` +
+          `(${toRead.length} read again, ${Date.now() - startedAt}ms)`
+      );
+    }
+  } catch (err) {
+    console.warn('[IncRem Cache] catching up failed; the next pass tries again', err);
+  } finally {
+    catchUpRunning = false;
+  }
+}
+
+/** Removes a Rem's entry if the cache still has one; costs one small read when it has not. */
+export async function dropIncRemFromCache(plugin: RNPlugin, remId: string): Promise<void> {
+  if (await isSuperLightMode(plugin)) return;
+  const slim = (await plugin.storage.getSession<SlimIncRem[]>(allIncrementalRemSlimKey)) || [];
+  if (slim.some((r) => r.remId === remId)) await removeIncrementalRemCache(plugin, remId);
+  else knownIncRemIds.delete(remId);
 }

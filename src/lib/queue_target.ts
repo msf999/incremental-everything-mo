@@ -1,5 +1,5 @@
-import { QueueItemType, RNPlugin, SelectionType } from '@remnote/plugin-sdk';
-import { currentIncRemKey } from './consts';
+import { RNPlugin, SelectionType } from '@remnote/plugin-sdk';
+import { settledIncRemOnQueueScreen } from './queue_item_on_screen'; // FORK (2026-12-23, R-029)
 import { getQueueVisibleCard } from './queue_visible_card';
 
 /**
@@ -50,10 +50,9 @@ export async function resolveQueueCommandTarget(plugin: RNPlugin): Promise<Queue
     const sel = await plugin.editor.getSelection();
     const selType = sel?.type;
 
-    const currentIncRemId = await plugin.storage.getSession<string>(currentIncRemKey);
-    const onPluginScreen =
-        !card && (await plugin.queue.getCurrentQueueScreenType()) === QueueItemType.Plugin; // FORK
-    const incRemTurnRemId = onPluginScreen ? currentIncRemId || undefined : undefined;
+    // FORK (2026-12-23, R-029): only while RemNote shows our item, and once that item has said its
+    // name — right after a click on Next or Skip the session key still names the one just left.
+    const incRemTurnRemId = card ? undefined : await settledIncRemOnQueueScreen(plugin);
 
     // The Rem behind whatever the queue is showing right now.
     const queueItemRemId = card ? card.remId : incRemTurnRemId;

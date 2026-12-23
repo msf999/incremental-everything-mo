@@ -45,11 +45,11 @@ import {
   RotationRule,
 } from '../lib/rotation';
 import { formatDuration, getDailyDocReferenceForDate } from '../lib/utils';
+import { calendarDaysUntil, daysAwayText } from '../lib/calendar_days';
 import type { IncRemWithDetails } from './IncRemTable';
 
 dayjs.extend(relativeTime);
 
-const DAY_MS = 86_400_000;
 const ERROR_COLOR = 'var(--rn-clr-red, #dc2626)';
 const DUE_COLOR = '#ea580c';
 /** RemNote never defines --rn-clr-border-primary in a plugin frame on desktop, so a border needs its own. */
@@ -92,10 +92,11 @@ function ymdToMs(value: unknown): number | null {
   return Number.isNaN(ms) ? null : ms;
 }
 const startOfToday = () => dayjs().startOf('day').valueOf();
-/** Whole calendar days from today to the day of `ms` (a daylight-saving day is not 24 h). */
-const daysFromToday = (ms: number) => Math.round((dayjs(ms).startOf('day').valueOf() - startOfToday()) / DAY_MS);
-const inDaysText = (days: number) =>
-  days === 0 ? 'today' : days === 1 ? 'tomorrow' : days > 0 ? `in ${days} days` : `${-days} days ago`;
+/** For the date editors: the day picked, to the day however far off, and in the past too. */
+const exactDaysText = (ms: number) => {
+  const days = calendarDaysUntil(ms);
+  return days === 0 ? 'today' : days === 1 ? 'tomorrow' : days > 0 ? `in ${days} days` : `${-days} days ago`;
+};
 const sameDay = (a: number, b: number) => dayjs(a).startOf('day').valueOf() === dayjs(b).startOf('day').valueOf();
 const normRotation = (text: string | null | undefined) => (text ?? '').trim();
 
@@ -273,7 +274,7 @@ export function useIncRemProperties(incRems: IncRemWithDetails[]) {
 
   /** Moves the next review to `day` (today or later), as Reschedule in the editor does. */
   const saveNextDate = async (remId: string, day: number, priority: number): Promise<boolean> => {
-    const intervalDays = daysFromToday(day);
+    const intervalDays = calendarDaysUntil(day);
     if (intervalDays < 0) {
       await plugin.app.toast('Pick today or a later day.');
       return false;
@@ -594,7 +595,9 @@ export function IncRemFactsLine(props: {
 export function IncRemDateBadge(props: { nextRepDate: number; active: boolean; onClick: () => void }) {
   const { nextRepDate, active, onClick } = props;
   const isDue = nextRepDate <= Date.now();
-  const relative = dayjs(nextRepDate).fromNow(true);
+  // Calendar days, as in the chip and the queue (lib/calendar_days.ts, R-046). Upstream's wording said
+  // "9 hours ago" of an item due today, and rounded a day up from noon on.
+  const text = daysAwayText(nextRepDate);
   return (
     <button
       type="button"
@@ -622,7 +625,7 @@ export function IncRemDateBadge(props: { nextRepDate: number; active: boolean; o
       }}
       title={`${isDue ? 'Due since' : 'Next review'}: ${dayText(nextRepDate)}. Click to change it.`}
     >
-      {isDue ? `${relative} ago` : `in ${relative}`}
+      {text}
     </button>
   );
 }
@@ -824,7 +827,7 @@ export function IncRemPropertyEditor(props: { row: IncRemWithDetails; field: Inc
         initial={row.nextRepDate >= today ? row.nextRepDate : today}
         min={today}
         saveTitle="Move the next review to this day (Enter). It is recorded as a reschedule, as Ctrl+J in the editor does — not as a review."
-        describe={(day) => `${dayText(day)} — ${inDaysText(daysFromToday(day))}`}
+        describe={(day) => `${dayText(day)} — ${exactDaysText(day)}`}
         onSave={(day) => p.saveNextDate(row.remId, day, row.priority)}
         onClose={p.close}
       />
@@ -837,7 +840,7 @@ export function IncRemPropertyEditor(props: { row: IncRemWithDetails; field: Inc
         initial={row.firstAdded ?? row.createdAt}
         max={today}
         saveTitle="Save First Added (Enter)."
-        describe={(day) => `${dayText(day)} — ${inDaysText(daysFromToday(day))}`}
+        describe={(day) => `${dayText(day)} — ${exactDaysText(day)}`}
         onSave={(day) => p.saveFirstAdded(row.remId, day)}
         onClose={p.close}
       />

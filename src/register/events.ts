@@ -1,5 +1,7 @@
 import { clearSelectionCache } from '../lib/editor_selection';
 import { registerQueueTurnTracking } from '../lib/queue_turn';
+import { registerQueueItemTracking } from '../lib/queue_item_on_screen'; // FORK (2026-12-23, R-029)
+import { registerQueueWordsTracking } from '../lib/queue_text_selection'; // FORK (2026-12-23, R-036)
 import { AppEvents, ReactRNPlugin, RemId, PluginRem, BuiltInPowerupCodes, RichTextElementRemInterface, QueueInteractionScore, QueueItemType } from '@remnote/plugin-sdk';
 import { deferDuringNativeDrill, isNativeDrillQueue, registerNativeDrillListeners } from '../lib/mastery_drill_native';
 import { registerClusterRatingReadback } from '../lib/cluster_rating_readback';
@@ -89,6 +91,8 @@ import { resetQueueSession, clearSeenItems, calculateDueIncRemStats, getDueIncRe
 import { registerQueueCounter, clearQueueUI } from '../lib/ui_helpers';
 import { buildComprehensiveScope, buildLightScope } from '../lib/scope_helpers';
 import { SlimIncRem } from '../lib/incremental_rem/cache';
+import { catchUpIncRemCache, dropIncRemFromCache } from '../lib/incremental_rem/cache'; // FORK (2026-12-23, R-061, R-068)
+import { isMobileApp } from '../lib/mobile_experiments'; // FORK (2026-12-23, R-061)
 import { safeRemTextToString } from '../lib/pdfUtils';
 import {
   flashcardHistorySpec,
@@ -1124,6 +1128,9 @@ export function registerQueueEnterListener(
     const listLoaded = await plugin.storage.getSession<boolean>('inc_rem_cache_fully_loaded');
     heardEntry = listLoaded ? 'complete' : 'early'; // FORK (2026-12-23)
     await runQueueEnter(data);
+    // FORK (2026-12-23, R-061): after the entry, which works on the cache as it is; the prefetch
+    // recounts by itself when the cache changes (lib/queue_prefetch.ts), and the counter with it.
+    void catchUpIncRemCache(plugin, 'queue entry');
   });
 
   // FORK (2026-08-15, found by in-app testing): run the same pre-calculation when
@@ -1699,6 +1706,13 @@ export function registerGlobalRemChangedListener(
           await transferToDismissed(plugin, rem, pendingHistory!);
         }
 
+        // FORK (2026-12-23, R-068, reproduced live): and it leaves the cache now, with or without a
+        // history. The entry stayed until the queue reached it or RemNote restarted, so the counter
+        // and the Rems Table went on counting a Rem that was no longer incremental.
+        if (!superLight && !hasIncremental && isKnownIncRemId(data.remId)) {
+          await dropIncRemFromCache(plugin, data.remId);
+        }
+
         // === MANUAL DATE RESET DETECTION ===
         // Only check if still an incremental rem (powerup not removed)
         if (hasIncremental && !hasDismissed) {
@@ -2089,6 +2103,24 @@ function registerDrillCardRatingListener(plugin: ReactRNPlugin) {
   });
 }
 
+/**
+ * FORK (2026-12-23, R-061): the cache catches up with other devices at every queue entry (the QueueEnter
+ * listener) and, on a computer, every few minutes while RemNote is in view — see "Catching up" in
+ * lib/incremental_rem/cache.ts. Not on a phone, where the queue entry has to do.
+ */
+const CATCH_UP_EVERY_MS = 5 * 60_000;
+function registerIncRemCatchUp(plugin: ReactRNPlugin): void {
+  if (isMobileApp) return;
+  let last = Date.now();
+  const tick = () => {
+    if (document.visibilityState === 'hidden' || Date.now() - last < CATCH_UP_EVERY_MS) return;
+    last = Date.now();
+    void catchUpIncRemCache(plugin, 'on the clock');
+  };
+  setInterval(tick, 30_000);
+  document.addEventListener('visibilitychange', tick); // back in view after a longer absence
+}
+
 export function registerEventListeners(
   plugin: ReactRNPlugin,
   resetSessionItemCounter: ResetSessionItemCounter,
@@ -2096,6 +2128,9 @@ export function registerEventListeners(
 ) {
   // First, so the turn is bumped before any other queue listener awaits.
   registerQueueTurnTracking(plugin);
+  registerQueueItemTracking(plugin); // FORK (2026-12-23, R-029): what the queue commands act on
+  registerQueueWordsTracking(plugin); // FORK (2026-12-23, R-036): the words selected in the queue, for Opt+X
+  if (!opts?.superLight) registerIncRemCatchUp(plugin); // FORK (2026-12-23, R-061)
 
   if (opts?.superLight) {
     // Super Light Mode (lib/super_light.ts): the queue is flashcards only, with no

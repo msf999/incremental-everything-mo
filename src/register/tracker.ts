@@ -370,8 +370,12 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
           // prioritise, are card targets. The powerup is still added for a card
           // rem seeing its first assignment — that is the value's home, not an
           // inheritance anchor.
+          // FORK (2026-12-23, R-029): and none while card priorities are off (Deviation 13). This
+          // tracker is the last gate for all three of its card writes: whatever sends a job here,
+          // no Rem is tagged with cardPriority.
           const isCardTarget =
-            hasCardPowerup || (job.cardPriority !== null && (await rem.getCards()).length > 0);
+            FORK_FEATURES.cardSurface &&
+            (hasCardPowerup || (job.cardPriority !== null && (await rem.getCards()).length > 0));
 
           if (job.cardPriority !== null && isCardTarget) {
             if (!hasCardPowerup) {
@@ -446,7 +450,7 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
       }
 
       // 2. Card priority write (addPowerup first if this is a first-time assignment)
-      if (job.cardPriority !== null) {
+      if (FORK_FEATURES.cardSurface && job.cardPriority !== null) { // FORK (2026-12-23, R-029)
         if (job.needsAddPowerup) {
           await rem.addPowerup('cardPriority');
         }
@@ -1043,7 +1047,8 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
         }
 
         // --- Card priority ---
-        if ((agg.hasCards || agg.hasCardPriorityPowerup) && agg.cardDelta !== 0) {
+        // FORK (2026-12-23, R-029): the switch.
+        if (FORK_FEATURES.cardSurface && (agg.hasCards || agg.hasCardPriorityPowerup) && agg.cardDelta !== 0) {
           const { getCardPriority } = await import('../lib/card_priority');
           const cardInfo = await getCardPriority(plugin as any, rem);
           const oldP = cardInfo?.priority ?? 50;

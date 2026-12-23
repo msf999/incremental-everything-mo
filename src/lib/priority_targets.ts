@@ -12,11 +12,13 @@
 // Mirrors how createExtract() resolves targets for Opt+X / Opt+Shift+X.
 
 import { RNPlugin, ReactRNPlugin, SelectionType } from '@remnote/plugin-sdk';
-import { currentIncRemKey, powerupCode, prioritySlotCode } from './consts';
+import { powerupCode, prioritySlotCode } from './consts';
+import { settledIncRemOnQueueScreen } from './queue_item_on_screen'; // FORK (2026-12-23, R-029)
 import { CARD_PRIORITY_CODE, getCardPriorityValue } from './card_priority';
 import { getEffectiveSelectionWithSource } from './editor_selection';
 import { getQueueVisibleCard } from './queue_visible_card';
 import { isQueueUrl } from './open_in_window';
+import { FORK_FEATURES } from './fork_gates'; // FORK (Deviation 13)
 
 export type PriorityTargets = {
   remIds: string[];
@@ -132,6 +134,21 @@ export async function scanBatchTargets(
   };
 }
 
+// FORK (2026-12-23, R-029). With the card-priority surface off (Deviation 13) only an Incremental Rem
+// has a priority. On anything else — a flashcard in the queue, above all — Opt+P opened a popup with
+// nothing in it but "Save & Close", and Ctrl+Opt+P one that stayed on "Redirecting...".
+export const NO_PRIORITY_HERE_MESSAGE =
+  'Not an Incremental Rem, so it has no priority to set. Opt+X makes it incremental.';
+
+/** Whether a priority popup would have anything to offer for these Rems. */
+export async function havePriorityToSet(plugin: RNPlugin, remIds: string[]): Promise<boolean> {
+  if (FORK_FEATURES.cardSurface) return true;
+  for (const remId of remIds) {
+    if (await (await plugin.rem.findOne(remId))?.hasPowerup(powerupCode)) return true;
+  }
+  return false;
+}
+
 export async function resolvePriorityTargets(
   plugin: ReactRNPlugin
 ): Promise<PriorityTargets> {
@@ -152,9 +169,9 @@ export async function resolvePriorityTargets(
   if (isQueueUrl(url)) {
     // Cluster-aware: the sibling on screen, not the cluster's anchor card.
     const currentQueueItem = await getQueueVisibleCard(plugin);
-    const currentIncRemId =
-      (await plugin.storage.getSession<string>(currentIncRemKey)) || undefined;
-    const queueRemId = currentQueueItem?.remId ?? currentIncRemId;
+    // FORK (2026-12-23, R-029, reproduced live): the Incremental Rem on screen. The session key alone
+    // still names the last one shown on RemNote's finished screen, where Opt+P opened its priority.
+    const queueRemId = currentQueueItem?.remId ?? (await settledIncRemOnQueueScreen(plugin));
 
     // Only a LIVE selection may outrank the card on screen, as in
     // resolveQueueCommandTarget. The Omnibar cache outlives the previewer: edit a

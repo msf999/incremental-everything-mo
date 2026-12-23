@@ -269,22 +269,9 @@ export function forkHubActionShown(actionId: string): boolean {
 }
 
 /**
- * IE-Settings popup sections hidden by the fork (user decision 2026-08-11:
- * "remove entirely: flashcard prioritisation, performance, mastery drill",
- * then FSRS added in a follow-up; Other was deliberately KEPT visible).
- * Values stay stored; this only filters the popup's rendering (ie_settings.tsx).
- */
-export const FORK_HIDDEN_IE_GROUPS: ReadonlySet<string> = new Set([
-  'flashcardPriority', // engine permanently off (cardSurface disabled)
-  'performance',       // Full Mode retired — the three settings are pinned
-  'masteryDrill',      // feature permanently off
-  'fsrs',              // card-only stats; the fork isn't used for flashcards
-]);
-
-/**
- * Individual IE-Settings rows hidden by the fork, on top of the hidden groups
- * above (user decision 2026-08-12, after an audit of each setting's live
- * consumers). Every one of these has no reachable consumer left; values stay
+ * Individual IE-Settings rows hidden by the fork, on top of the sections that
+ * FORK_IE_LAYOUT below leaves out altogether (user decision 2026-08-12, after an
+ * audit of each setting's live consumers). Every one of these has no reachable consumer left; values stay
  * stored and reads still resolve via readRawSetting, so nothing changes
  * behaviourally — the popup just stops offering dead switches.
  */

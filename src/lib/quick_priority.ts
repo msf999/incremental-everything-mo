@@ -10,6 +10,8 @@ import { resolveQueueCommandTarget } from './queue_target';
 import { captureQueuePress, createTurnTargetResolver } from './queue_turn';
 import { showMessageDialog } from './message_dialog';
 import { PriorityChangeEvent } from './priority_history';
+import { FORK_FEATURES } from './fork_gates'; // FORK (Deviation 13)
+import { NO_PRIORITY_HERE_MESSAGE } from './priority_targets'; // FORK (2026-12-23, R-029)
 
 // Module-level promise chain used as a mutex for the session-storage append.
 // All concurrent invocations of handleQuickPriorityChange chain onto this
@@ -104,10 +106,14 @@ export async function handleQuickPriorityChange(
     const hasCardPriorityPowerup = await rem.hasPowerup('cardPriority');
 
     const targetsInc = hasIncPowerup;
-    const targetsCard = hasCards || hasCardPriorityPowerup;
+    // FORK (2026-12-23, R-029, reproduced live): card priorities are switched off (Deviation 13), yet
+    // these keys pressed on a flashcard tagged its Rem with cardPriority and said so in a toast.
+    const targetsCard = FORK_FEATURES.cardSurface && (hasCards || hasCardPriorityPowerup);
 
     if (!targetsInc && !targetsCard) {
-        await plugin.app.toast('Element is neither an Incremental Rem nor has Cards.');
+        await plugin.app.toast(
+            FORK_FEATURES.cardSurface ? 'Element is neither an Incremental Rem nor has Cards.' : NO_PRIORITY_HERE_MESSAGE
+        );
         return;
     }
 

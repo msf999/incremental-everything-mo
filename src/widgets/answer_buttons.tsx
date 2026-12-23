@@ -11,8 +11,8 @@ import * as _ from 'remeda';
 import dayjs from 'dayjs';
 import { IncrementalRep, repCountsForScheduling } from '../lib/incremental_rem/types';
 import { priorityStampFor } from '../lib/incremental_rem/types';
-import { NextRepTime, durationToHumanReadable } from '../components/NextRepTime';
-import dayjsDuration from 'dayjs/plugin/duration';
+import { NextRepTime } from '../components/NextRepTime';
+import { inDaysText } from '../lib/calendar_days'; // FORK (2026-12-23, R-046)
 import { SplitButton } from '../components/buttons/SplitButton';
 import { requestAnotherIncRem } from '../lib/queue_swap'; // FORK (Deviation 16)
 import { isPhone, keepBorderVariableUndefinedOffPhone, keepPageSeeThroughOnPhone } from '../lib/phone'; // FORK (2026-11-14): the phone's icon rows
@@ -48,8 +48,6 @@ import {
 // no review). FORK (2026-11-21, owner request): until then each of Next, Open and Skip had
 // a ▼ that opened the picker for its own action.
 type OffsetUnit = 'days' | 'weeks' | 'months';
-
-dayjs.extend(dayjsDuration);
 
 // FORK (2026-11-14, owner request): on a phone every button of the answer rows is an icon,
 // with no words, so that the buttons take the least room — the main row fits on one line
@@ -132,6 +130,8 @@ import {
   isMobileDeviceKey,
   queueSlotSwapKey, // FORK (Deviation 16)
   QueueSlotSwap,
+  queueRowActionKey, // FORK (2026-12-23, R-029)
+  QueueRowAction,
   remnoteEnvironmentId, // FORK (2026-11-21): Open's new tab
   rotationWeekendId, // FORK (2026-11-21): which days a Rotation's weekend is
 } from '../lib/consts';
@@ -244,12 +244,23 @@ export function AnswerButtons() {
     if (busyRef.current) return;
     busyRef.current = true;
     setIsBusy(true);
+    // FORK (2026-12-23, R-029, reproduced live): names this Rem for the keyboard shortcuts, which run
+    // in another frame — an Opt+T pressed while Next was saving here reviewed and advanced as well.
+    // NOT awaited: `fn` must start in the click's own tick, or the browser blocks Open's new tab.
+    const shownRemId = shownRemIdRef.current;
+    if (shownRemId) {
+      const mark: QueueRowAction = { remId: shownRemId, at: Date.now() };
+      void plugin.storage.setSession(queueRowActionKey, mark).catch(() => {});
+    }
     try {
       await fn();
     } catch (e) {
       console.error('[AnswerButtons] action failed', e);
     } finally {
       busyRef.current = false;
+      // Never reached when the action took this frame with it: the reader ignores a mark older
+      // than the queue's last advance (lib/queue_item_on_screen.ts).
+      void plugin.storage.setSession(queueRowActionKey, null).catch(() => {});
       // Most of these destroy the sandbox before resolving, so this often never
       // runs; the mounted check keeps the survivors from setting state on an
       // unmounted tree.
@@ -1002,8 +1013,8 @@ export function AnswerButtons() {
               ✓ Already reviewed
             </span>
             <span style={{ fontSize: '11px', color: 'var(--rn-clr-content-tertiary)' }}>
-              next in{' '}
-              {durationToHumanReadable(dayjs.duration(dayjs(incRemInfo.nextRepDate).diff(dayjs())))}
+              {/* FORK (2026-12-23, R-046): calendar days, as the chip under a title counts them */}
+              due {inDaysText(incRemInfo.nextRepDate)}
               {' · '}
               {dayjs(incRemInfo.nextRepDate).format('ddd, MMM D')}
             </span>

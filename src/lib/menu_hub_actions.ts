@@ -17,6 +17,7 @@ import { initIncrementalRem } from './incremental_rem';
 import { confirmNoDuplicateSource } from './duplicate_source';
 import { markRemsAsFreshlyCreated } from './incRemHelpers';
 import { playBranch, playTagged } from './audio_playlist';
+import { havePriorityToSet, NO_PRIORITY_HERE_MESSAGE } from './priority_targets'; // FORK (2026-12-23, R-029)
 
 // The actions of the Document menu ("…" at the top right of a document) and
 // the Queue menu. RemNote lists plugin menu items flat and can't nest them
@@ -49,6 +50,11 @@ export async function openSetPriority(plugin: Plugin, remId: string) {
   const rem = await plugin.rem.findOne(remId);
   if (!rem) {
     await plugin.app.toast('Could not find a Rem to set priority for.');
+    return;
+  }
+  // FORK (2026-12-23, R-029): say so instead of opening an empty popup (lib/priority_targets.ts).
+  if (!(await havePriorityToSet(plugin, [rem._id]))) {
+    await plugin.app.toast(NO_PRIORITY_HERE_MESSAGE);
     return;
   }
   await plugin.storage.setSession('priorityPopupTargetRemId', undefined);

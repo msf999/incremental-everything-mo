@@ -21,6 +21,7 @@ import { getEffectiveSelection } from './editor_selection';
 import { getIncrementalRemFromRem } from './incremental_rem';
 import { safeRemTextToString } from './pdfUtils';
 import { QueueCommandTarget, resolveQueueCommandTarget } from './queue_target';
+import { forgetWordsSelectedInQueue, wordsSelectedInQueue } from './queue_text_selection';
 
 export type TogglePlan =
   /** A text range or a reader selection: extract it. */
@@ -48,15 +49,22 @@ export async function resolveTogglePlan(plugin: ReactRNPlugin): Promise<TogglePl
   // In the queue only the LIVE selection counts. The 30-s selection cache exists for
   // the omnibar, which steals the editor's focus; in the queue it outlives the item it
   // was taken on. Pressing Opt+X on a flashcard right after clicking into the previous
-  // item made that item's child incremental instead of the card's rem. A real keypress
-  // in the queue body does report its live selection, so nothing is lost by this.
+  // item made that item's child incremental instead of the card's rem.
+  //
+  // (2026-12-23, R-036, reproduced live) RemNote's queue takes the focus back 20 ms after a
+  // click, and the live selection is gone with it while the words stay highlighted — so what
+  // was selected in the item now on screen is asked for as well (queue_text_selection.ts).
   const selection = inQueue
-    ? await plugin.editor.getSelection()
+    ? (await plugin.editor.getSelection()) ?? (await wordsSelectedInQueue(plugin))
     : await getEffectiveSelection(plugin);
 
   // A text range is always an extract of that text, never a dismissal of the rem the
   // text sits in. Reader selections (PDF / web) go the same way, to a highlight.
   if (selection?.type === SelectionType.Text && selection.range.start !== selection.range.end) {
+    // Used once: after the extract the words carry its highlight and pin. And a dismissal that
+    // was waiting for its second press is off.
+    forgetWordsSelectedInQueue();
+    pendingQueueDismiss = null;
     return { kind: 'extract', selection, why: 'text range' };
   }
   if (selection && selection.type !== SelectionType.Text && selection.type !== SelectionType.Rem) {

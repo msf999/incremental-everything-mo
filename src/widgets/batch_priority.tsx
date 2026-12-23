@@ -29,6 +29,9 @@ import { resolveRemTextForBreadcrumb } from '../lib/richTextRemRefs';
 import { gatherPortalIncludedRems, PortalIncludedRem } from '../lib/scope_helpers';
 import dayjs from 'dayjs';
 import { priorityColor, usePriorityColorScale } from '../components/priorityColor';
+// FORK (Deviation 13, 2026-12-23): no card priorities in this popup while `cardSurface` is off.
+import { FORK_FEATURES } from '../lib/fork_gates';
+import { repCountsForScheduling } from '../lib/incremental_rem/types';
 
 // Types for our operations
 type OperationType = 'increase' | 'decrease' | 'spread' | 'adjust';
@@ -332,7 +335,11 @@ function BatchPriority() {
           try {
             const viaPortal = portal !== null;
             const hasIncremental = await rem.hasPowerup(powerupCode);
-            const hasCardPriorityPowerup = await rem.hasPowerup(CARD_PRIORITY_CODE);
+            // FORK (Deviation 13, 2026-12-23): with `cardSurface` off a card priority is
+            // neither listed nor offered here. Upstream took in every Rem that carries
+            // the tag, and "Accept and Apply" then wrote a new card priority beside the
+            // incremental one (seen live: 50 → 25) for an engine this fork keeps off.
+            const hasCardPriorityPowerup = FORK_FEATURES.cardSurface && await rem.hasPowerup(CARD_PRIORITY_CODE);
 
             let hasValidCardPriority = false;
             let cardPrioritySource: string | null = null;
@@ -343,7 +350,7 @@ function BatchPriority() {
             // move it. A portal row's ancestors usually are not in this document,
             // so for rows WITH cards the derived value is offered too — it turns
             // into a manual one if changed (confirmed before applying).
-            const derivedCardInfo = viaPortal ? cardInfoById.get(rem._id) : undefined;
+            const derivedCardInfo = FORK_FEATURES.cardSurface && viaPortal ? cardInfoById.get(rem._id) : undefined;
             const derivedHasCards = !!derivedCardInfo && derivedCardInfo.cardCount > 0;
 
             if (hasCardPriorityPowerup) {
@@ -378,7 +385,10 @@ function BatchPriority() {
                 if (incInfo) {
                   currentIncPriority = incInfo.priority;
                   nextRepDate = incInfo.nextRepDate;
-                  repetitions = incInfo.history?.length || 0;
+                  // FORK (2026-12-23): reviews only, as every other count in the plugin.
+                  // The history also holds the creation marker and one entry per priority
+                  // change, so each batch change added a "repetition" here.
+                  repetitions = (incInfo.history || []).filter((h) => repCountsForScheduling(h.eventType)).length;
 
                   const actionItem = await remToActionItemType(plugin, rem);
                   remType = (actionItem?.type || 'rem') as ActionItemType | 'rem';
@@ -822,7 +832,11 @@ function BatchPriority() {
       await flushCacheUpdatesNow(plugin);
 
       console.log('✅ BatchPriority: Applied all changes (cascade delegated to background)');
-      await plugin.app.toast(`Updated ${toUpdate.length} priorities. Inheritance cascade running in background...`);
+      // FORK (2026-12-23): the cascade is the card engine's; with it off there is none to announce.
+      await plugin.app.toast(
+        `Updated ${toUpdate.length} ${toUpdate.length === 1 ? 'priority' : 'priorities'}.` +
+          (FORK_FEATURES.cardSurface ? ' Inheritance cascade running in background...' : '')
+      );
       plugin.widget.closePopup();
 
     } catch (error) {
@@ -1224,6 +1238,8 @@ function BatchPriority() {
             )}
           </select>
 
+          {/* FORK (Deviation 13, 2026-12-23): these two only sort out card priorities. */}
+          {FORK_FEATURES.cardSurface && (<>
           <select
             value={priorityTypeFilter}
             onChange={(e) => setPriorityTypeFilter(e.target.value as 'all' | 'incRem' | 'cardPriority')}
@@ -1244,6 +1260,7 @@ function BatchPriority() {
             <option value="incremental">Incremental CV</option>
             <option value="derived">Inherited / Default CV</option>
           </select>
+          </>)}
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
             <label style={{ fontSize: '12px' }}>Priority:</label>
@@ -1268,7 +1285,8 @@ function BatchPriority() {
 
           <label
             style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '12px', cursor: 'pointer' }}
-            title="Also gather the rems this document shows through portals and table views. Their inherited or default card priorities are included too, and become manual when changed."
+            title={'Also gather the rems this document shows through portals and table views.' +
+              (FORK_FEATURES.cardSurface ? ' Their inherited or default card priorities are included too, and become manual when changed.' : '')}
           >
             <input
               type="checkbox"

@@ -1,5 +1,5 @@
 import { QueueItemType, ReactRNPlugin, WidgetLocation } from '@remnote/plugin-sdk';
-import { pluginIframeSelector, pageRangeWidgetId, parentSelectorWidgetId, parentPickWidgetId, historyMoveWidgetId, powerupCode, priorityGraphPowerupCode, incremNotesSidebarWidgetId, enableMasteryDrillId, pluginHubWidgetId, onboardingTipsWidgetId, cardVideoPowerupCode, mcScissorsWidgetId, mcAssertionsWidgetId, menuHubWidgetId, READ_ALOUD_POPUP, AUDIO_PLAYLIST_FLOAT, EXTRACT_EDITOR_FLOAT, FIND_FIGURE_POPUP, SEND_IMAGE_POPUP, LINK_FIGURES_POPUP, FIGURE_REFERENCE_POPUP, FIGURE_VIEW_POPUP, FIGURE_SUGGEST_FLOAT, FIGURE_PIN_HOTSPOT, corpusFigureImagesPowerupCode } from '../lib/consts';
+import { pluginIframeSelector, noIncRemTimerKey, pageRangeWidgetId, parentSelectorWidgetId, parentPickWidgetId, historyMoveWidgetId, powerupCode, priorityGraphPowerupCode, incremNotesSidebarWidgetId, enableMasteryDrillId, pluginHubWidgetId, onboardingTipsWidgetId, cardVideoPowerupCode, mcScissorsWidgetId, mcAssertionsWidgetId, menuHubWidgetId, READ_ALOUD_POPUP, AUDIO_PLAYLIST_FLOAT, EXTRACT_EDITOR_FLOAT, FIND_FIGURE_POPUP, SEND_IMAGE_POPUP, LINK_FIGURES_POPUP, FIGURE_REFERENCE_POPUP, FIGURE_VIEW_POPUP, FIGURE_SUGGEST_FLOAT, FIGURE_PIN_HOTSPOT, corpusFigureImagesPowerupCode } from '../lib/consts';
 import { getIESetting } from '../lib/settings';
 import { screenFittedHeight, screenFittedWidth } from '../lib/utils';
 import { CLUSTER_EXTRA_DETAIL_WIDGET } from '../lib/cluster_extra_detail';
@@ -24,6 +24,18 @@ import { CARD_INFO_BAR_LIGHT_WIDGET } from '../lib/card_info_bar_dock';
 const TOOLBAR_FRAME_CSS = `
   ${pluginIframeSelector}:is([src*="widgetName=queue_toolbar_priority&"], [src*="widgetName=queue_priority_chip&"]) {
     color-scheme: light !important;
+  }
+`;
+
+// FORK (2026-12-23, R-018): the priority chip leaves the queue's top bar in a window too narrow for it. Measured in
+// both queue layouts: under about 800 px it lies on RemNote's card counter (Beautiful) or on the deck's name
+// (Compact), and from 550 px down RemNote clips it to a coloured sliver. Nothing is lost with it: the item's own
+// page shows its priority (📚 chip) and the bar under the buttons rings its band.
+const QUEUE_CHIP_NARROW_CSS = `
+  @media (max-width: 799px) {
+    ${pluginIframeSelector}[src*="widgetName=queue_priority_chip&"] {
+      display: none !important;
+    }
   }
 `;
 
@@ -388,6 +400,11 @@ export async function registerWidgets(plugin: ReactRNPlugin, opts?: { superLight
 
   await plugin.app.registerCSS('queue-below-top-bar', QUEUE_BELOW_TOP_BAR_CSS);
   await plugin.app.registerCSS('queue-toolbar-frame', TOOLBAR_FRAME_CSS);
+  // FORK (R-018): not while a "No Inc Rem" countdown runs — it lives in the chip's frame, with the ✕ that ends it.
+  plugin.track(async (rp) => {
+    const countdownEnds = (await rp.storage.getSynced<number>(noIncRemTimerKey)) ?? 0;
+    await plugin.app.registerCSS('queue-chip-narrow', countdownEnds > Date.now() ? '' : QUEUE_CHIP_NARROW_CSS);
+  });
   await plugin.app.registerCSS('sidebar-end-padding', SIDEBAR_END_PADDING_CSS);
   await plugin.app.registerCSS('history-row-no-select', HISTORY_ROW_NO_SELECT_CSS);
   await plugin.app.registerCSS('editor-review-timer-sticky', EDITOR_REVIEW_TIMER_STICKY_CSS);

@@ -168,6 +168,42 @@ const COLLAPSE_TOP_BAR_CSS = `
   }
 `;
 
+// FORK (2026-12-23, R-007): the same for RemNote's Beautiful queue. Its header is a fixed 48 px box OUTSIDE
+// .rn-queue, so upstream's rule above matches nothing there and the setting did nothing. The contents fade out in
+// the strip, where they would show cut in half. Left out on purpose: touch screens (a strip that opens on hover
+// would lock the header away, ✕ included) — and no part of the strip may be a window-drag area, which RemNote's
+// desktop app makes of its headers: those never see the mouse, so the strip could not open again.
+const BEAUTIFUL_TOP_BAR = `.queue-beautiful-page-background:has(${pluginIframeSelector}[src*="widgetName=queue&"]) > div:has(> .queue-beautiful-chrome)`;
+const COLLAPSE_BEAUTIFUL_TOP_BAR_CSS = `
+  @media (hover: hover) {
+    ${BEAUTIFUL_TOP_BAR} {
+      height: 8px;
+      min-height: 8px;
+      overflow: hidden;
+      transition: height 0.4s ease 0.6s, min-height 0.4s ease 0.6s;
+    }
+    ${BEAUTIFUL_TOP_BAR} > .queue-beautiful-chrome {
+      opacity: 0;
+      transition: opacity 0.2s ease 0.8s;
+    }
+    ${BEAUTIFUL_TOP_BAR}:hover {
+      height: 3rem;
+      min-height: 3rem;
+      overflow: visible;
+      transition: height 0.25s ease 0s, min-height 0.25s ease 0s;
+    }
+    ${BEAUTIFUL_TOP_BAR}:hover > .queue-beautiful-chrome {
+      opacity: 1;
+      transition: opacity 0.2s ease 0s;
+    }
+    ${BEAUTIFUL_TOP_BAR},
+    ${BEAUTIFUL_TOP_BAR} * {
+      -webkit-app-region: no-drag !important;
+      app-region: no-drag !important;
+    }
+  }
+`;
+
 const PREVIEW_BREADCRUMBS_CSS = `
   /* Rem Preview popup breadcrumbs. RemNote cuts each crumb's text in JS to
      floor((W*0.85 - 24 - 24n) / 9 / n) characters, W being the measured width of
@@ -273,7 +309,7 @@ export async function registerPluginSettings(plugin: ReactRNPlugin, opts: { ids:
   // so they are unaffected by whether anything was registered above.
 
   if (await getIESetting(plugin, collapseQueueTopBar)) {
-    await plugin.app.registerCSS(collapseTopBarCssId, COLLAPSE_TOP_BAR_CSS);
+    await plugin.app.registerCSS(collapseTopBarCssId, COLLAPSE_TOP_BAR_CSS + COLLAPSE_BEAUTIFUL_TOP_BAR_CSS); // FORK: + the Beautiful queue
   }
   if (await getIESetting(plugin, hideCardPriorityTagSettingId)) {
     await plugin.app.registerCSS(hideCardPriorityTagId, HIDE_CARD_PRIORITY_CSS);

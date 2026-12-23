@@ -279,7 +279,12 @@ export async function addExternalSessionRep(
     entry.interval = Math.round(((nextRepDate - input.date) / MS_PER_DAY) * 10) / 10;
     // updateSRSDataForRem stamps nextRepMs on the last entry (our new one) and
     // writes the Daily Doc reference, so the rem's due date moves with it.
-    await updateSRSDataForRem(plugin, remId, nextRepDate, merged);
+    const saved = await updateSRSDataForRem(plugin, remId, nextRepDate, merged);
+    // FORK (2026-12-23, R-029): it answers null when nothing was written (lib/scheduler.ts, #9), and
+    // the popup reported "session added" all the same.
+    if (!saved) {
+      return { ok: false, error: 'Could not save the session: RemNote did not take the new date. Please try again.' };
+    }
     await syncCache(plugin, store.rem);
     return { ok: true, rescheduled: true };
   }

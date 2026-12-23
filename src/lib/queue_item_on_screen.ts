@@ -1,0 +1,102 @@
+// lib/queue_item_on_screen.ts
+// FORK-ONLY (2026-12-23, R-029). Which Incremental Rem the queue is showing, for the commands.
+//
+// `currentIncRemKey` names the last Incremental Rem the queue widget showed. A command that
+// trusts it alone acts on the wrong Rem in three ways, each reproduced live:
+//
+//  1. It outlives the item. On a flashcard, a checkpoint or RemNote's finished screen it still
+//     names the last Incremental Rem: Opt+P on the finished screen opened that Rem's priority,
+//     Ctrl+Shift+H its history (UPSTREAM_ISSUES.md #15, #23, #25). So RemNote is asked first
+//     whether its screen is a plugin item.
+//  2. It lags. After the queue has moved on, the next item's widget needs 0.1 to 0.5 s to load
+//     and write its name. RemNote's QueueLoadCard reaches this frame a few ms after every advance,
+//     whatever caused it (a button of the answer row, RemNote's own keys, a shortcut, the queue
+//     widget's own skips), so between that event and the next write the name is known to be old.
+//  3. It is about to be old. Next saves for about 0.2 s before it moves the queue on, and the
+//     answer row runs in another frame, where the shortcuts' in-flight guard (action_guard.ts)
+//     does not reach. The row names the Rem it is working on in `queueRowActionKey` meanwhile.
+//
+// What it cost (1.0.317, test account): Skip, Next or Previous clicked and Opt+T pressed 50 ms later
+// recorded a review of the item just left and took the next item away unreviewed.
+//
+// A shortcut that moves the queue on is DROPPED while the item is not settled (nobody can mean the
+// item that is only just appearing); a command that opens something WAITS for the item instead.
+//
+// The two timestamps below live in the frame that runs the commands (the index widget), which must
+// call registerQueueItemTracking. In any other frame they stay 0 and only rule 1 applies.
+
+import { AppEvents, QueueItemType, RNPlugin } from '@remnote/plugin-sdk';
+import { currentIncRemKey, queueRowActionKey, QueueRowAction } from './consts';
+
+/** The new item's widget has always announced itself well within this. */
+const LOADING_MAX_MS = 1500;
+/** A row action still marked after this died with its frame, or hangs: not waited for. */
+const ROW_ACTION_MAX_MS = 8000;
+/** How long a popup command waits for the item to settle. */
+const WAIT_MAX_MS = 2500;
+const WAIT_STEP_MS = 40;
+
+/** When RemNote last put an item of ours (or one it does not name) on the screen. */
+let loadedAt = 0;
+/** When a queue widget last wrote its Rem's name. */
+let announcedAt = 0;
+/** When the queue's screen last changed: any card, or another Rem in the same slot (🔄). */
+let changedAt = 0;
+let lastAnnounced: string | undefined;
+
+/** Anything noted before this belongs to an item that has left the screen. */
+export const queueItemChangedAt = (): number => changedAt;
+
+export function registerQueueItemTracking(plugin: RNPlugin): void {
+  plugin.event.addListener(AppEvents.QueueLoadCard, undefined, (data: { cardId?: string } | undefined) => {
+    // A flashcard's event carries its card id: nothing of ours is coming.
+    loadedAt = data?.cardId ? 0 : Date.now();
+    changedAt = Date.now();
+  });
+  plugin.track(async (rp) => {
+    const name = (await rp.storage.getSession<string>(currentIncRemKey)) || undefined;
+    if (name) announcedAt = Date.now();
+    if (name && name !== lastAnnounced) changedAt = Date.now();
+    lastAnnounced = name;
+  });
+}
+
+/** Rule 2: RemNote has moved on, and the item now on screen has not said its name yet. */
+function itemIsLoading(): boolean {
+  return loadedAt > announcedAt && Date.now() - loadedAt < LOADING_MAX_MS;
+}
+
+/** Rule 3: a button of the answer row is working on this Rem and has not moved the queue on yet. */
+async function rowIsBusyWith(plugin: RNPlugin, remId: string): Promise<boolean> {
+  const row = await plugin.storage.getSession<QueueRowAction | null>(queueRowActionKey);
+  return !!row && row.remId === remId && row.at >= loadedAt && Date.now() - row.at < ROW_ACTION_MAX_MS;
+}
+
+export interface QueueItemOnScreen {
+  /** The Incremental Rem on the queue's screen; undefined on any other screen. */
+  remId?: string;
+  /** False while `remId` is, or is about to be, the item just left. */
+  settled: boolean;
+}
+
+/** The Incremental Rem on the queue's screen now, and whether that can be trusted. */
+export async function incRemOnQueueScreen(plugin: RNPlugin): Promise<QueueItemOnScreen> {
+  if ((await plugin.queue.getCurrentQueueScreenType()) !== QueueItemType.Plugin) return { settled: true };
+  const remId = (await plugin.storage.getSession<string>(currentIncRemKey)) || undefined;
+  const settled = !itemIsLoading() && !(remId && (await rowIsBusyWith(plugin, remId)));
+  return { remId, settled };
+}
+
+/**
+ * The same for a command that opens or shows something: waits until the item has settled, at most
+ * 2.5 s, so that it opens for the item now on screen and not for the one just left.
+ */
+export async function settledIncRemOnQueueScreen(plugin: RNPlugin): Promise<string | undefined> {
+  const until = Date.now() + WAIT_MAX_MS;
+  let now = await incRemOnQueueScreen(plugin);
+  while (!now.settled && Date.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, WAIT_STEP_MS));
+    now = await incRemOnQueueScreen(plugin);
+  }
+  return now.remId;
+}

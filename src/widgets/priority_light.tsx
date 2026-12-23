@@ -241,7 +241,10 @@ function PriorityLight() {
         const effectiveInc = data.hasIncPowerup ? (incVal ?? data.defaults.inc) : null;
         const incChanged = effectiveInc !== null && effectiveInc !== data.incPriority;
 
-        const cardSectionForThisRem = data.hasCards || data.hasCardPowerup;
+        // FORK (2026-12-23, R-029, reproduced live): AND-ed with the switch, like the section itself. It
+        // went by the Rem alone, so saving an Incremental Rem that has a flashcard sent a card
+        // priority nobody had been shown, and the tracker tagged the Rem with cardPriority.
+        const cardSectionForThisRem = FORK_FEATURES.cardSurface && (data.hasCards || data.hasCardPowerup);
         const effectiveCard = cardSectionForThisRem ? (cardVal ?? data.defaults.card) : null;
         const cardChanged = effectiveCard !== null && (effectiveCard !== data.cardPriority || !data.hasCardPowerup);
 
@@ -338,7 +341,9 @@ function PriorityLight() {
     // are cards or IncRems, and handing off to the single-rem popup would drop
     // the rest of the selection.
     useEffect(() => {
-        if (!isBatchMode && data && !data.hasIncPowerup && !(data.hasCards || data.hasCardPowerup)) {
+        // FORK (2026-12-23, R-029): … and here — a Rem with a flashcard and no Incremental tag has
+        // nothing to show, and stayed on "Redirecting..." for good.
+        if (!isBatchMode && data && !data.hasIncPowerup && !(FORK_FEATURES.cardSurface && (data.hasCards || data.hasCardPowerup))) {
             const redirect = async () => {
                 // Set session storage fallback so priority.tsx can find the remId
                 await plugin.storage.setSession('priorityPopupTargetRemId', data.rem._id);

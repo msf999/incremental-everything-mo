@@ -18,6 +18,7 @@ import type { SlimIncRem } from '../lib/incremental_rem/cache';
 import { repCountsForScheduling } from '../lib/incremental_rem/types';
 import { describeRotation, nextRotationDate, parseRotation, ROTATION_HELP } from '../lib/rotation';
 import { calculateRelativePercentile } from '../lib/utils';
+import { inDaysText } from '../lib/calendar_days';
 import { priorityColor, usePriorityColorScale } from './priorityColor';
 import { QUEUE_PRIORITY_NEUTRAL_COLOR } from './QueueDistribution';
 
@@ -28,16 +29,6 @@ const ERROR_COLOR = 'var(--rn-clr-red, #dc2626)';
 function dayText(ms: number): string {
   const day = dayjs(ms);
   return day.format(day.year() === dayjs().year() ? 'ddd D MMM' : 'ddd D MMM YYYY');
-}
-
-/** Whole calendar days from today to `ms`, in words: "today", "tomorrow", "in 12 days", "in 3 months". */
-function inDaysText(ms: number): string {
-  const days = dayjs(ms).startOf('day').diff(dayjs().startOf('day'), 'day');
-  if (days <= 0) return 'today';
-  if (days === 1) return 'tomorrow';
-  if (days < 60) return `in ${days} days`;
-  if (days < 730) return `in ${Math.round(days / 30.44)} months`;
-  return `in ${Math.round((days / 365.25) * 10) / 10} years`;
 }
 
 /**

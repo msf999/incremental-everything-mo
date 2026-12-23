@@ -1063,7 +1063,8 @@ export function PriorityEditor() {
                 </span>
               </button>
 
-              <button
+              {/* FORK (2026-12-23, R-025): only where its popup exists (pdfReader, Deviation 13) */}
+              {FORK_FEATURES.pdfReader && <button
                 onClick={() => plugin.widget.openPopup('pdf_bookmark_popup', { mode: 'rem', incRemId: remId })}
                 className="w-full mt-2 py-1 rounded text-[11px] transition-colors"
                 style={{ backgroundColor: 'var(--rn-clr-background-tertiary)', color: 'var(--rn-clr-content-tertiary)', border: '1px solid var(--rn-clr-border-primary)' }}
@@ -1071,7 +1072,7 @@ export function PriorityEditor() {
                 onMouseLeave={(e) => { e.currentTarget.style.color = 'var(--rn-clr-content-tertiary)'; }}
               >
                 Read Point History ↗
-              </button>
+              </button>}
             </div>
           )}
 
