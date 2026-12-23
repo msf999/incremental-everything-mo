@@ -38,9 +38,9 @@ export type TogglePlan =
   /** Nothing to do; `message` is shown as a toast. */
   | { kind: 'none'; message: string; why: string };
 
-// In the queue every Opt+X dismissal waits for a second press: see confirmQueueDismissal.
+// In the queue every Opt+X dismissal waits for a second press: see confirmInQueue.
 const QUEUE_CONFIRM_WINDOW_MS = 6000;
-let pendingQueueDismiss: { key: string; at: number } | null = null;
+let pendingInQueue: { key: string; at: number } | null = null;
 
 export async function resolveTogglePlan(plugin: ReactRNPlugin): Promise<TogglePlan> {
   const url = (await plugin.window.getURL()) || '';
@@ -64,7 +64,7 @@ export async function resolveTogglePlan(plugin: ReactRNPlugin): Promise<TogglePl
     // Used once: after the extract the words carry its highlight and pin. And a dismissal that
     // was waiting for its second press is off.
     forgetWordsSelectedInQueue();
-    pendingQueueDismiss = null;
+    pendingInQueue = null;
     return { kind: 'extract', selection, why: 'text range' };
   }
   if (selection && selection.type !== SelectionType.Text && selection.type !== SelectionType.Rem) {
@@ -80,15 +80,27 @@ async function resolveQueuePlan(
   plugin: ReactRNPlugin,
   selection: RemSelection | TextSelection | undefined
 ): Promise<TogglePlan> {
-  return confirmQueueDismissal(plugin, await resolveQueuePlanUnconfirmed(plugin, selection), selection);
+  const target = await resolveQueueCommandTarget(plugin);
+  const plan = await planForQueueTarget(plugin, target, selection);
+  const wordsOnCard = !!target.currentCardRemId && target.isTargetingQueueContext && (await wordsSelectedOnCard(plugin));
+  return confirmInQueue(plugin, plan, selection, wordsOnCard);
 }
 
-async function resolveQueuePlanUnconfirmed(
+/**
+ * Words are selected on the flashcard (2026-12-23, reproduced live). All RemNote gives a plugin of them is the
+ * box around them on the page: neither the words nor their Rem, so there is nothing to extract from. Opt+X made
+ * the card's whole Rem incremental, without a word, where a selection means "extract this".
+ */
+async function wordsSelectedOnCard(plugin: ReactRNPlugin): Promise<boolean> {
+  const box = await plugin.editor.getCaretPosition().catch(() => undefined);
+  return !!box && box.width >= 1;
+}
+
+async function planForQueueTarget(
   plugin: ReactRNPlugin,
+  target: QueueCommandTarget,
   selection: RemSelection | TextSelection | undefined
 ): Promise<TogglePlan> {
-  const target = await resolveQueueCommandTarget(plugin);
-
   // Several rems selected that do not include the item on screen: decided like the
   // editor — all incremental → dismiss them all, otherwise make them all. The queue
   // target is a single rem (the first selected), so this used to dismiss that one
@@ -138,6 +150,8 @@ async function resolveQueuePlanUnconfirmed(
   };
 }
 
+const WORDS_ON_CARD = 'Words selected on a flashcard cannot be extracted.';
+
 /**
  * In the queue a dismissal happens only on the SECOND Opt+X within a few seconds; the
  * first shows a toast saying so (owner request, 2026-10-10). A dismissal is the one
@@ -146,40 +160,56 @@ async function resolveQueuePlanUnconfirmed(
  * made it concrete: text selected inside a PDF item is invisible to plugins, so Opt+X
  * there looked like "nothing selected" and dismissed the whole PDF (reproduced).
  * The editor keeps single-press dismissal.
+ *
+ * Making a flashcard's Rem incremental waits as well while words are selected on the card: they
+ * are what the press was meant for (wordsSelectedOnCard).
  */
-async function confirmQueueDismissal(
+async function confirmInQueue(
   plugin: ReactRNPlugin,
   plan: TogglePlan,
-  selection: RemSelection | TextSelection | undefined
+  selection: RemSelection | TextSelection | undefined,
+  wordsOnCard: boolean
 ): Promise<TogglePlan> {
   const remIds =
-    plan.kind === 'dismissQueueTarget' ? [plan.target.remId!] : plan.kind === 'dismiss' ? plan.remIds : null;
+    plan.kind === 'dismissQueueTarget'
+      ? [plan.target.remId!]
+      : plan.kind === 'dismiss' || (plan.kind === 'make' && wordsOnCard)
+        ? plan.remIds
+        : null;
   if (!remIds) {
-    pendingQueueDismiss = null;
+    pendingInQueue = null;
     return plan;
   }
 
-  const key = [...remIds].sort().join(',');
+  const key = `${plan.kind === 'make' ? 'make' : 'dismiss'} ${[...remIds].sort().join(',')}`;
   const now = Date.now();
-  if (pendingQueueDismiss?.key === key && now - pendingQueueDismiss.at < QUEUE_CONFIRM_WINDOW_MS) {
-    pendingQueueDismiss = null;
+  if (pendingInQueue?.key === key && now - pendingInQueue.at < QUEUE_CONFIRM_WINDOW_MS) {
+    pendingInQueue = null;
     return plan;
   }
-  pendingQueueDismiss = { key, at: now };
+  pendingInQueue = { key, at: now };
+
+  if (plan.kind === 'make') {
+    return {
+      kind: 'none',
+      message: `${WORDS_ON_CARD} Press Opt+X again to make its whole Rem incremental.`,
+      why: 'queue: words selected on the flashcard',
+    };
+  }
 
   let what = `these ${remIds.length} Incremental Rems`;
-  let pdfNote = '';
+  let note = wordsOnCard ? ` ${WORDS_ON_CARD}` : '';
   if (remIds.length === 1) {
     const rem = await plugin.rem.findOne(remIds[0]);
     const name = rem ? (await safeRemTextToString(plugin, rem.text)).trim() : '';
     what = name ? `"${name.length > 40 ? name.slice(0, 40) + '…' : name}"` : 'this Incremental Rem';
     if (!selection && rem && (await rem.hasPowerup(BuiltInPowerupCodes.UploadedFile))) {
-      pdfNote = ' Text selected inside a PDF cannot be extracted with the keyboard.';
+      note = ' Text selected inside a PDF cannot be extracted with the keyboard.';
     }
   }
   return {
     kind: 'none',
-    message: `Press Opt+X again to dismiss ${what}.${pdfNote}`,
+    message: `Press Opt+X again to dismiss ${what}.${note}`,
     why: `queue: dismissal waits for a second press (${plan.why})`,
   };
 }
