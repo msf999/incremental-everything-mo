@@ -15,7 +15,7 @@ import { NextRepTime, durationToHumanReadable } from '../components/NextRepTime'
 import dayjsDuration from 'dayjs/plugin/duration';
 import { SplitButton } from '../components/buttons/SplitButton';
 import { requestAnotherIncRem } from '../lib/queue_swap'; // FORK (Deviation 16)
-import { isPhone, keepBorderVariableUndefinedOffPhone } from '../lib/phone'; // FORK (2026-11-14): the phone's icon rows
+import { isPhone, keepBorderVariableUndefinedOffPhone, keepPageSeeThroughOnPhone } from '../lib/phone'; // FORK (2026-11-14): the phone's icon rows
 // FORK (2026-11-14): fallback values for RemNote's --rn-clr-* variables, which never reach a
 // plugin frame on iOS (as in queue_info_bar). Without them the buttons have no background
 // and the grey ones are black — unreadable in dark mode. Zero specificity: RemNote's own
@@ -169,6 +169,7 @@ import { handFocusBackToRemNote } from '../lib/keep_focus_with_remnote'; // FORK
 
 // FORK (2026-11-15, review): see lib/phone.ts — off the phone this frame keeps the borders it had.
 keepBorderVariableUndefinedOffPhone();
+keepPageSeeThroughOnPhone(); // FORK (2026-12-23)
 
 export function AnswerButtons() {
   const plugin = usePlugin();

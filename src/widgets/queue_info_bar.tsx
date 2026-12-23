@@ -56,6 +56,9 @@ import { withHoverTips } from '../components/HoverTipLayer';
 import '../rn_theme_vars.css';
 import { keepFocusWithRemNote } from '../lib/keep_focus_with_remnote'; // FORK (2026-10-11)
 import { useIncRemOnScreen } from '../lib/queue_screen'; // FORK (2026-10-11)
+import { keepPageSeeThroughOnPhone } from '../lib/phone';
+
+keepPageSeeThroughOnPhone(); // FORK (2026-12-23)
 
 function QueueInfoBar() {
   const plugin = usePlugin();

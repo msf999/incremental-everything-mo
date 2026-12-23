@@ -38,3 +38,19 @@ export function keepBorderVariableUndefinedOffPhone(): void {
     // no document (a test run): nothing to keep
   }
 }
+
+/**
+ * FORK (2026-12-23, review of the 87789a0 sync, measured in the phone layout): on a phone the queue's
+ * frames stay see-through. RemNote's stylesheet does not reach a plugin frame in its iPhone app, and
+ * since upstream v1.0.294 each widget carries a copy of its base rules (widget_base.css), the page
+ * background among them: in the dark theme the answer row stood in a box lighter than the page behind
+ * it, and the queue body in one darker than its card. A computer keeps RemNote's own background.
+ */
+export function keepPageSeeThroughOnPhone() {
+  if (!isPhone) return;
+  const clear = () => {
+    document.body.style.backgroundColor = 'transparent';
+  };
+  if (document.body) clear();
+  else document.addEventListener('DOMContentLoaded', clear);
+}

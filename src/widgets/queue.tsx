@@ -50,9 +50,10 @@ import { keepFocusWithRemNote } from '../lib/keep_focus_with_remnote'; // FORK (
 // would be black in dark mode. Zero specificity, so desktop is unchanged — but for the one
 // variable RemNote does not define, which the call below takes care of (lib/phone.ts).
 import '../rn_theme_vars.css';
-import { keepBorderVariableUndefinedOffPhone } from '../lib/phone'; // FORK (2026-11-15, review)
+import { keepBorderVariableUndefinedOffPhone, keepPageSeeThroughOnPhone } from '../lib/phone'; // FORK (2026-11-15, review)
 
 keepBorderVariableUndefinedOffPhone();
+keepPageSeeThroughOnPhone(); // FORK (2026-12-23)
 
 type ViewMode = 'isolated' | 'context';
 
