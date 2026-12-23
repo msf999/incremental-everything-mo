@@ -66,7 +66,8 @@ export function registerSelectionTracker(plugin: RNPlugin) {
 // Drop-in replacement for `plugin.editor.getSelection()`. Order of precedence:
 //   1. live getSelection() — works for direct shortcut invocations.
 //   2. live getSelectedRem() — sometimes survives focus shifts.
-//   3. fresh cache entry from registerSelectionTracker (above).
+//   3. fresh cache entry from registerSelectionTracker (above) — FORK: only while
+//      RemNote names no focused Rem.
 // Returns a value in the SDK's RemSelection|TextSelection shape so callers
 // can drop it in without other refactor.
 export async function getEffectiveSelection(plugin: RNPlugin): Promise<any> {
@@ -95,6 +96,14 @@ export async function getEffectiveSelectionWithSource(
     )) || null;
   const ageMs = cached ? Date.now() - cached.capturedAt : Infinity;
   if (!cached || ageMs >= SELECTION_CACHE_TTL_MS) return { selection: undefined };
+
+  // FORK (2026-12-23, owner report, reproduced live): the cache stands in for the Omnibar, and while
+  // that is open RemNote names no focused Rem. When it does name one, that is where the user is, and
+  // the callers go by it when there is no selection. Pick a value in a select property (a Rating) with
+  // the mouse, click the document's title, press Opt+X: RemNote reports no selection although the
+  // cursor is in the title, and the Rem the cursor was in before — the document's last line — was made
+  // incremental instead of the document being dismissed. Opt+P had the same fault.
+  if (await plugin.focus.getFocusedRem()) return { selection: undefined };
 
   if (cached.kind === 'rem') {
     return {
