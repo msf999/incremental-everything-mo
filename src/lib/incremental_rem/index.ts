@@ -1080,10 +1080,14 @@ export async function initIncrementalRem(plugin: ReactRNPlugin, rem: PluginRem, 
    * import would flood it, and its parallel writes would race on the list.
    */
   recordCreation?: boolean,
+  /** FORK (2026-12-23): the Rem carries the tag already and nothing else, see lib/hand_tagged.ts. */
+  handTagged?: boolean,
+  /** FORK (2026-12-23): the rotation to start with, instead of the inherited one or "Default". */
+  rotation?: string,
 }) {
   const isAlreadyIncremental = await rem.hasPowerup(powerupCode);
 
-  if (!isAlreadyIncremental) {
+  if (!isAlreadyIncremental || options?.handTagged) {
     // Suppress GlobalRemChanged (skip if caller already holds the flag)
     if (!options?.skipFlagManagement) {
       await plugin.storage.setSession('plugin_operation_active', true);
@@ -1148,12 +1152,12 @@ export async function initIncrementalRem(plugin: ReactRNPlugin, rem: PluginRem, 
       // getDailyDoc race the comment above describes.
       const firstAddedRef = hasExistingHistory ? await firstAddedReference(plugin, dismissedHistory, todayRef) : todayRef;
 
-      await rem.addPowerup(powerupCode);
+      if (!isAlreadyIncremental) await rem.addPowerup(powerupCode); // FORK (2026-12-23): handTagged
 
       // Inherit Rotation from closest incremental ancestor, or default to "Default".
       // Resolved before the slot-write batch so the value is also in scope for the
       // constructed cache entry below.
-      const initialRotation = await getInitialRotation(plugin, rem);
+      const initialRotation = options?.rotation ?? (await getInitialRotation(plugin, rem));
 
       // Create 'madeIncremental' marker to indicate the start of a new learning session
       // This is used by the scheduler to count only reps since this marker

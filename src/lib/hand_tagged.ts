@@ -1,0 +1,143 @@
+/**
+ * FORK-ONLY (2026-12-23, owner request): Rems tagged #Incremental by hand.
+ *
+ * Pasting `Some text #[[Incremental]]` gives a Rem the tag and nothing else: no priority, no next date, no
+ * rotation, no history. Such a Rem now gets what Opt+X gives one, a moment after it was tagged: the priority
+ * and the rotation of the nearest incremental ancestor, else the defaults.
+ *
+ * Nothing that is there is written over. A Rem counts as tagged by hand only while it has no history, no next
+ * date and no property row with a value the plugin cannot read; a priority or a rotation typed before this
+ * runs stays.
+ *
+ * Only the device where the tag was added does this: RemNote raises GlobalRemChanged for changes made there
+ * (read in its code: its own writes and undo) and not for what arrives by sync, so two devices that are open
+ * together never both fill in one Rem.
+ */
+import type { PluginRem, ReactRNPlugin, RichTextInterface } from '@remnote/plugin-sdk';
+import { nextRepDateSlotCode, powerupCode, prioritySlotCode, repHistorySlotCode, rotationSlotCode } from './consts';
+import { getIncrementalRemFromRem, initIncrementalRem } from './incremental_rem';
+import { applyIncRemCacheChanges } from './incremental_rem/cache';
+import type { IncrementalRem } from './incremental_rem/types';
+import { isOperationSuppressed, SuppressionLease } from './operation_suppression';
+
+/** Long enough for a paste to have settled, and for a tag taken back at once. */
+const SETTLE_MS = 1500;
+/** More Rems than this at once are an import: they stay out of the History tab's list. */
+const FEW = 20;
+/** The rows RemNote keeps under a tagged Rem (the History property is hidden and has none). */
+const ROWS = ['Priority', 'Next Rep Date', 'Rotation', 'First Added'];
+
+const waiting = new Set<string>();
+/** Once per Rem and session: undoing it must not bring it back. */
+const filled = new Set<string>();
+let timer: ReturnType<typeof setTimeout> | undefined;
+let running = false;
+
+/** A Rem that carries the tag and has no history was changed here. */
+export function noteHandTagged(plugin: ReactRNPlugin, remId: string): void {
+  if (filled.has(remId)) return;
+  waiting.add(remId);
+  schedule(plugin, SETTLE_MS);
+}
+
+function schedule(plugin: ReactRNPlugin, ms: number, attempts = 0): void {
+  clearTimeout(timer);
+  timer = setTimeout(async () => {
+    // Another job of the plugin is writing: after it (a flag left behind must not stop this for good).
+    if (running || (attempts < 30 && (await isOperationSuppressed(plugin)))) return schedule(plugin, 1000, attempts + 1);
+    const ids = Array.from(waiting);
+    waiting.clear();
+    running = true;
+    try {
+      const count = await fillIn(plugin, ids);
+      if (count) console.log(`[HandTagged] gave ${count} Rem(s) tagged by hand their properties`);
+    } catch (error) {
+      console.error('[HandTagged] failed', error);
+    } finally {
+      running = false;
+    }
+  }, ms);
+}
+
+/**
+ * What a Rem tagged by hand has already, or null for any other Rem. A row whose value the calls do not give
+ * back means they cannot be trusted here (RemNote has lost track of such rows before), so it is left alone.
+ */
+export async function readHandTagged(
+  plugin: ReactRNPlugin,
+  rem: PluginRem
+): Promise<{ priority?: number; rotation?: string } | null> {
+  if (!(await rem.hasPowerup(powerupCode))) return null;
+  const [history, date, priority, rotation, children] = await Promise.all([
+    rem.getPowerupProperty(powerupCode, repHistorySlotCode),
+    rem.getPowerupPropertyAsRichText(powerupCode, nextRepDateSlotCode),
+    rem.getPowerupPropertyAsRichText(powerupCode, prioritySlotCode),
+    rem.getPowerupPropertyAsRichText(powerupCode, rotationSlotCode),
+    rem.getChildrenRem(),
+  ]);
+  if (history || date?.length) return null;
+  const words = async (text?: RichTextInterface) => (text?.length ? (await plugin.richText.toString(text)).trim() : '');
+  const own: Record<string, string> = { Priority: await words(priority), Rotation: await words(rotation) };
+  for (const child of children ?? []) {
+    const key = child.text?.length === 1 ? (child.text[0] as { i?: string; _id?: string }) : undefined;
+    if (key?.i !== 'q' || !key._id || !child.backText?.length) continue;
+    const name = await words((await plugin.rem.findOne(key._id))?.text);
+    if (ROWS.includes(name) && !own[name]) return null;
+  }
+  const number = parseInt(own.Priority, 10);
+  return { priority: Number.isNaN(number) ? undefined : number, rotation: own.Rotation || undefined };
+}
+
+/** An ancestor tagged in the same paste comes first: the Rems under it inherit from it. */
+async function ancestorsFirst(plugin: ReactRNPlugin, rems: PluginRem[]): Promise<PluginRem[]> {
+  if (rems.length < 2) return rems;
+  const parents = new Map<string, string | null>();
+  const depths = new Map<string, number>();
+  for (const rem of rems) {
+    let depth = 0;
+    for (let id = rem.parent; id && depth < 100; id = parents.get(id) ?? null) {
+      depth++;
+      if (!parents.has(id)) parents.set(id, (await plugin.rem.findOne(id))?.parent ?? null);
+    }
+    depths.set(rem._id, depth);
+  }
+  return [...rems].sort((a, b) => depths.get(a._id)! - depths.get(b._id)!);
+}
+
+/** Gives those of `ids` that are tagged by hand their properties; how many there were. */
+export async function fillIn(plugin: ReactRNPlugin, ids: string[]): Promise<number> {
+  const tagged: PluginRem[] = [];
+  for (const rem of (await plugin.rem.findMany(ids)) ?? []) if (await readHandTagged(plugin, rem)) tagged.push(rem);
+  if (!tagged.length) return 0;
+
+  const lease = new SuppressionLease(plugin);
+  const entries = new Map<string, IncrementalRem>();
+  await lease.start();
+  try {
+    for (const rem of await ancestorsFirst(plugin, tagged)) {
+      await lease.renew();
+      try {
+        const own = await readHandTagged(plugin, rem);
+        if (!own) continue;
+        filled.add(rem._id);
+        await initIncrementalRem(plugin, rem, {
+          handTagged: true,
+          ...(own.priority !== undefined ? { priority: own.priority } : {}),
+          rotation: own.rotation,
+          recordCreation: tagged.length <= FEW,
+          skipFlagManagement: true, // the lease above
+          skipInitialCascade: true, // card priorities, off in this fork (cardSurface)
+          deferCacheUpdate: true, // one write for all of them, below
+        });
+        const entry = await getIncrementalRemFromRem(plugin, rem);
+        if (entry) entries.set(rem._id, entry);
+      } catch (error) {
+        console.error('[HandTagged] could not give this Rem its properties', rem._id, error);
+      }
+    }
+    await applyIncRemCacheChanges(plugin, entries);
+  } finally {
+    await lease.release();
+  }
+  return entries.size;
+}

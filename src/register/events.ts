@@ -114,6 +114,7 @@ import { registerTagSubtreeCSSListeners } from '../lib/tag_subtree_css';
 import { queueOfPath } from '../lib/queue_url'; // FORK (2026-11-15, R-038)
 import { queueRouteKind } from '../lib/queue_route'; // FORK (2026-12-23)
 import { rescueOpenQueue } from './callbacks'; // FORK (2026-12-23)
+import { noteHandTagged } from '../lib/hand_tagged'; // FORK (2026-12-23)
 
 // Debounce/timeout constants
 const CARD_PROCESSING_DEBOUNCE_MS = 2000;
@@ -1492,6 +1493,8 @@ export function registerGlobalRemChangedListener(
       try {
         const child = await plugin.rem.findOne(id);
         if (child?.parent && isKnownIncRemId(child.parent)) markIncRemDirty(plugin, child.parent);
+        // FORK (2026-12-23): or a Rem tagged by hand meanwhile (below).
+        if (child && isKnownIncRemId(id) === false && (await child.hasPowerup(powerupCode))) noteHandTagged(plugin, id);
       } catch {
         // gone, or unreadable: nothing to mark
       }
@@ -1632,6 +1635,10 @@ export function registerGlobalRemChangedListener(
       if (!capturedHistory && currentIncRem && currentIncRem.history && currentIncRem.history.length > 0) {
         capturedHistory = [...currentIncRem.history];
       }
+
+      // FORK (2026-12-23, owner request): a pasted #[[Incremental]] gives a Rem the tag and nothing
+      // else. It gets its priority, rotation and dates in a moment (lib/hand_tagged.ts).
+      if (!superLight && currentIncRem && !capturedHistory) noteHandTagged(plugin, data.remId);
 
       // Light and Super Light Mode: not an Incremental Rem, none cached or remembered,
       // and no earlier change to it waiting below (a tag just removed arrives here
