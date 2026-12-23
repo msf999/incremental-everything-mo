@@ -1,6 +1,6 @@
 /**
- * FORK-ONLY (2026-12-23, R-036): the words selected in the queue, kept for Opt+X
- * (queue_text_selection.ts). Run with upstream's tests.
+ * FORK-ONLY (2026-12-23, R-036): the words selected in the queue, kept for Opt+X, and the cursor a click
+ * can leave behind there (queue_text_selection.ts). Run with upstream's tests.
  */
 import './sdk_test_env';
 import { beforeEach, describe, it } from 'node:test';
@@ -12,7 +12,7 @@ const sdk = require('@remnote/plugin-sdk');
 sdk.SelectionType = { ...sdk.SelectionType, Text: 'Text', Rem: 'Rem' };
 sdk.AppEvents = { ...sdk.AppEvents, QueueLoadCard: 'load', EditorSelectionChanged: 'selection' };
 sdk.QueueItemType = { ...sdk.QueueItemType, Plugin: 15 };
-const { forgetWordsSelectedInQueue, registerQueueWordsTracking, wordsSelectedInQueue } =
+const { forgetWordsSelectedInQueue, registerQueueWordsTracking, selectionInQueue, wordsSelectedInQueue } =
   require('./queue_text_selection') as typeof import('./queue_text_selection');
 const { registerQueueItemTracking } = require('./queue_item_on_screen') as typeof import('./queue_item_on_screen');
 
@@ -169,5 +169,73 @@ describe('the words selected in the queue', () => {
     assert.equal(await selected(), undefined);
     await select(4, 22);
     assert.deepEqual(await selected(), ['characteristically']);
+  });
+});
+
+describe('the cursor a click leaves behind in the queue', () => {
+  const session: Record<string, unknown> = {};
+  const caret = { type: 'Text', remId: 'line', richText: [], range: { start: 3, end: 3 }, isReverse: false };
+  // As RemNote answered in the live tests: the queue's frame, and the cursor in a line of its view.
+  const now = { screen: 15, document: 'item' as string | undefined, pane: 'pane_1' as string | null, x: 466, frame: { left: 50, width: 860 } as any };
+  const queue = {
+    ...plugin,
+    storage: { getSession: async (key: string) => session[key] },
+    queue: { getCurrentQueueScreenType: async () => now.screen },
+    focus: { getFocusedPortal: async () => (now.document ? { _id: now.document } : undefined) },
+    window: { getFocusedPaneId: async () => now.pane },
+    widget: { getDimensions: async (id: number) => (id === 7 ? now.frame : undefined) },
+    editor: { getSelection: async () => live, getCaretPosition: async () => ({ left: now.x, top: 400, width: 0, height: 19 }) },
+  } as any;
+
+  beforeEach(() => {
+    live = caret;
+    Object.assign(now, { screen: 15, document: 'item', pane: 'pane_1', x: 466, frame: { left: 50, width: 860 } });
+    for (const key of Object.keys(session)) delete session[key];
+    Object.assign(session, { 'current-inc-rem': 'item', 'queue-widget-instance': 7 });
+  });
+
+  it('is no selection, and neither is a range left the same way', async () => {
+    assert.equal(await selectionInQueue(queue), undefined);
+    live = { ...caret, range: { start: 3, end: 9 } };
+    assert.equal(await selectionInQueue(queue), undefined);
+  });
+
+  it('is still none when RemNote cannot say where the queue lies', async () => {
+    now.frame = undefined;
+    assert.equal(await selectionInQueue(queue), undefined);
+    delete session['queue-widget-instance'];
+    assert.equal(await selectionInQueue(queue), undefined);
+  });
+
+  it('counts where the text can be typed into: the ✎ Edit panel, the previews, the sidebar, another pane', async () => {
+    session['extract-editor-target'] = { remId: 'item' };
+    assert.equal(await selectionInQueue(queue), caret);
+    delete session['extract-editor-target'];
+    session['inc-rem-preview-open'] = { remId: 'item', at: Date.now() };
+    assert.equal(await selectionInQueue(queue), caret);
+    session['inc-rem-preview-open'] = { remId: 'item', at: Date.now() - 5000 }; // closed since
+    assert.equal(await selectionInQueue(queue), undefined);
+    now.pane = null; // RemNote's previewer
+    assert.equal(await selectionInQueue(queue), caret);
+    now.pane = 'pane_1';
+    now.x = 1138; // the sidebar, showing the item's own document
+    assert.equal(await selectionInQueue(queue), caret);
+    now.x = 20;
+    assert.equal(await selectionInQueue(queue), caret);
+  });
+
+  it('counts in another document than the item on screen, and on a flashcard', async () => {
+    now.document = 'another document';
+    assert.equal(await selectionInQueue(queue), caret);
+    now.document = 'item';
+    now.screen = 1;
+    assert.equal(await selectionInQueue(queue), caret);
+  });
+
+  it('leaves whole Rems that are selected alone', async () => {
+    live = { type: 'Rem', remIds: ['line', 'another'] };
+    assert.equal(await selectionInQueue(queue), live);
+    live = undefined;
+    assert.equal(await selectionInQueue(queue), undefined);
   });
 });

@@ -243,6 +243,7 @@ import { formatQueueDiagnostics } from '../lib/queue_diagnostics'; // FORK (2026
 import { incRemPreviewWidgetId, incRemPreviewOpenKey, IncRemPreviewOpen, INC_REM_PREVIEW_FRESH_MS } from '../lib/consts'; // FORK (2026-11-14)
 import { queueStaleSkippedKey, queueRepeatSkippedKey, QueueStaleSkipped } from '../lib/consts'; // FORK (2026-12-07, review R1)
 import { incRemOnQueueScreen, settledIncRemOnQueueScreen } from '../lib/queue_item_on_screen'; // FORK (2026-12-23, R-029)
+import { selectionInQueue } from '../lib/queue_text_selection'; // FORK (2026-12-23)
 // FORK (2026-11-21): Ctrl+E — the ✎ Edit panel over the queue card (Deviation 19).
 import { extractEditorTargetKey, extractEditorRequestKey, extractEditorRequestAckKey } from '../lib/consts';
 import type { ExtractEditorRequest } from '../lib/consts';
@@ -1482,7 +1483,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
         console.log('In flashcards view.');
         const currentQueueItem = await plugin.queue.getCurrentCard();
         console.log('Result of getCurrentCard():', currentQueueItem);
-        const sel = await plugin.editor.getSelection();
+        const sel = await selectionInQueue(plugin); // FORK (2026-12-23): not a cursor left behind
         const selType = sel?.type;
 
         // If no editor selection, we assume queue context
@@ -3186,7 +3187,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
       // Check if we are in the queue AND explicitly targeting the card
       if (isQueue) {
         const card = await plugin.queue.getCurrentCard();
-        const sel = await plugin.editor.getSelection();
+        const sel = await selectionInQueue(plugin); // FORK (2026-12-23): not a cursor left behind
         const selType = sel?.type;
 
         // Use Selection-Aware targeting identical to setting priority

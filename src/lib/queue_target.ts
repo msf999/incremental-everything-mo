@@ -1,5 +1,6 @@
 import { RNPlugin, SelectionType } from '@remnote/plugin-sdk';
 import { settledIncRemOnQueueScreen } from './queue_item_on_screen'; // FORK (2026-12-23, R-029)
+import { selectionInQueue } from './queue_text_selection'; // FORK (2026-12-23)
 import { getQueueVisibleCard } from './queue_visible_card';
 
 /**
@@ -47,7 +48,9 @@ export interface QueueCommandTarget {
 export async function resolveQueueCommandTarget(plugin: RNPlugin): Promise<QueueCommandTarget> {
     // Cluster-aware: the sibling on screen, not the cluster's anchor card.
     const card = await getQueueVisibleCard(plugin);
-    const sel = await plugin.editor.getSelection();
+    // FORK (2026-12-23): without the cursor a click in the queue's view can leave behind
+    // (queue_text_selection.ts); upstream reads plugin.editor.getSelection() itself.
+    const sel = await selectionInQueue(plugin);
     const selType = sel?.type;
 
     // FORK (2026-12-23, R-029): only while RemNote shows our item, and once that item has said its

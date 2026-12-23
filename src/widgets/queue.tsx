@@ -35,6 +35,7 @@ import {
   queueRepeatSkippedKey,
   queueReviewedInSessionKey, // FORK (2026-12-07)
   queueStaleSkippedKey,
+  queueWidgetInstanceKey, // FORK (2026-12-23)
 } from '../lib/consts';
 import dayjs from 'dayjs'; // FORK (2026-12-07)
 import { recordQueueWidgetEvent } from '../lib/queue_diagnostics'; // FORK (2026-11-14)
@@ -251,6 +252,13 @@ export function QueueComponent() {
       plugin.storage.setSession(incrementalQueueActiveKey, false);
     };
   }, [plugin]);
+
+  // FORK (2026-12-23): which widget on the page this is, so that a command can ask RemNote where the
+  // queue's view lies (lib/queue_text_selection.ts, the cursor nobody put there).
+  const instance = Number(ctx?.widgetInstanceId);
+  useEffect(() => {
+    if (Number.isFinite(instance)) void plugin.storage.setSession(queueWidgetInstanceKey, instance);
+  }, [instance, plugin]);
 
   // FORK (2026-10-11, review, reproduced live): the review clock starts when the item
   // appears. GetNextCard started it when it served the item, but RemNote asks for the next

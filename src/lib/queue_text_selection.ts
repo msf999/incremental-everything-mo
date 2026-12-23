@@ -1,6 +1,8 @@
 // lib/queue_text_selection.ts
-// FORK-ONLY (2026-12-23, R-036). The words selected in the queue, kept for Opt+X.
+// FORK-ONLY (2026-12-23, R-036). What is selected in the queue, for the commands: words RemNote no longer
+// knows of (kept here for Opt+X), and a cursor it still knows of though nobody put it there (ignored).
 //
+// THE WORDS.
 // RemNote's queue takes the focus back 20 ms after every click inside it (lib/extract_editor.ts has
 // that story), and what the SDK calls the selection goes with the focus: `plugin.editor.getSelection()`
 // answers from about 10 to 30 ms after the click and then says that nothing is selected, while the words
@@ -20,8 +22,23 @@
 //
 // It lives in the module memory of the index widget, where the listener and the commands both run.
 
-import { AppEvents, RNPlugin, RichTextInterface, SelectionType, TextSelection } from '@remnote/plugin-sdk';
-import { queueItemChangedAt } from './queue_item_on_screen';
+import {
+  AppEvents,
+  RemSelection,
+  RNPlugin,
+  RichTextInterface,
+  SelectionType,
+  TextSelection,
+} from '@remnote/plugin-sdk';
+import {
+  extractEditorTargetKey,
+  INC_REM_PREVIEW_FRESH_MS,
+  IncRemPreviewOpen,
+  incRemPreviewOpenKey,
+  queueWidgetInstanceKey,
+} from './consts';
+import { isMobileApp } from './mobile_experiments';
+import { incRemOnQueueScreen, queueItemChangedAt } from './queue_item_on_screen';
 
 const KEPT_MAX_MS = 60_000;
 /** How long after a selection event the words are looked for, and how often. */
@@ -98,4 +115,49 @@ export async function wordsSelectedInQueue(plugin: RNPlugin): Promise<TextSelect
 export function forgetWordsSelectedInQueue(): void {
   kept = null;
   used = true;
+}
+
+// THE CURSOR NOBODY PUT THERE (2026-12-23, reproduced live).
+//
+// The queue's document cannot be typed into (lib/queue_docview.ts), and a click in it leaves no cursor,
+// because the queue takes the focus back. But when the click comes within about 0.2 s of a scroll, the
+// line's editor gets the focus AFTER the queue has taken it, and RemNote goes on calling that line
+// focused until the next click, with nothing to see on the page. Opt+X then made that line incremental
+// instead of asking about the item on screen; Opt+P, Reschedule and Repetition History opened for the
+// line. Closing a sidebar while the cursor is in the item's document there leaves the same.
+//
+// It says nothing about what the user means, so in the queue it counts as no selection. A cursor they did
+// put somewhere differs in one of these:
+//  - it is in another document than the item on screen;
+//  - RemNote's previewer has the focus: RemNote then names no focused pane;
+//  - the ✎ Edit panel or the preview popup (Ctrl+P) is open: they lie over the view, and there RemNote
+//    does name the pane behind them;
+//  - it is beside the queue widget's frame: the right sidebar, another pane. Only sideways, because the
+//    leftover scrolls out of the frame with its line.
+// In RemNote's phone and tablet apps the view can be typed into (ExtractViewer), so there it counts.
+
+async function isLeftInQueueView(plugin: RNPlugin): Promise<boolean> {
+  if (isMobileApp) return false;
+  const [{ remId }, shownDocument, pane, editing, preview] = await Promise.all([
+    incRemOnQueueScreen(plugin),
+    plugin.focus.getFocusedPortal(),
+    plugin.window.getFocusedPaneId(),
+    plugin.storage.getSession(extractEditorTargetKey),
+    plugin.storage.getSession<IncRemPreviewOpen | null>(incRemPreviewOpenKey),
+  ]);
+  if (!remId || shownDocument?._id !== remId || !pane || editing) return false;
+  if (preview && Date.now() - preview.at < INC_REM_PREVIEW_FRESH_MS) return false;
+  const instance = await plugin.storage.getSession<number | null>(queueWidgetInstanceKey);
+  const [cursor, frame] = await Promise.all([
+    plugin.editor.getCaretPosition().catch(() => undefined),
+    typeof instance === 'number' ? plugin.widget.getDimensions(instance).catch(() => undefined) : undefined,
+  ]);
+  if (!cursor || !frame) return true;
+  return cursor.left >= frame.left && cursor.left <= frame.left + frame.width;
+}
+
+/** `plugin.editor.getSelection()` for a command in the queue: without a cursor nobody put there. */
+export async function selectionInQueue(plugin: RNPlugin): Promise<RemSelection | TextSelection | undefined> {
+  const selection = await plugin.editor.getSelection();
+  return selection?.type === SelectionType.Text && (await isLeftInQueueView(plugin)) ? undefined : selection;
 }

@@ -14,6 +14,7 @@
 import { RNPlugin, ReactRNPlugin, SelectionType } from '@remnote/plugin-sdk';
 import { powerupCode, prioritySlotCode } from './consts';
 import { settledIncRemOnQueueScreen } from './queue_item_on_screen'; // FORK (2026-12-23, R-029)
+import { selectionInQueue } from './queue_text_selection'; // FORK (2026-12-23)
 import { CARD_PRIORITY_CODE, getCardPriorityValue } from './card_priority';
 import { getEffectiveSelectionWithSource } from './editor_selection';
 import { getQueueVisibleCard } from './queue_visible_card';
@@ -177,9 +178,13 @@ export async function resolvePriorityTargets(
     // resolveQueueCommandTarget. The Omnibar cache outlives the previewer: edit a
     // Rem there, close it, press Opt+P within 20 s, and the cached Rem used to win
     // over the card, so the popup wrote to a Rem nobody was looking at.
-    const fromCache = selectionSource === 'cache';
-    const liveSelType = fromCache ? undefined : selType;
-    const liveRemIds = fromCache ? [] : selectedRemIds;
+    // FORK (2026-12-23): nor may a cursor that a click in the queue's view left behind
+    // (queue_text_selection.ts), which the live selection still reports.
+    const notMeant =
+      selectionSource === 'cache' ||
+      (selType === SelectionType.Text && !(await selectionInQueue(plugin)));
+    const liveSelType = notMeant ? undefined : selType;
+    const liveRemIds = notMeant ? [] : selectedRemIds;
 
     const selectionTargetsQueueItem =
       !liveSelType ||
