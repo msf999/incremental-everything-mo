@@ -12,11 +12,14 @@
  * Only the device where the tag was added does this: RemNote raises GlobalRemChanged for changes made there
  * (read in its code: its own writes and undo) and not for what arrives by sync, so two devices that are open
  * together never both fill in one Rem.
+ *
+ * What was tagged before the plugin did this, or while it was not running, waits for the command "Fill In Empty
+ * Properties" (fillInAll).
  */
 import type { PluginRem, ReactRNPlugin, RichTextInterface } from '@remnote/plugin-sdk';
 import { nextRepDateSlotCode, powerupCode, prioritySlotCode, repHistorySlotCode, rotationSlotCode } from './consts';
 import { getIncrementalRemFromRem, initIncrementalRem } from './incremental_rem';
-import { applyIncRemCacheChanges } from './incremental_rem/cache';
+import { applyIncRemCacheChanges, LOAD_CONCURRENCY, mapWithConcurrency } from './incremental_rem/cache';
 import type { IncrementalRem } from './incremental_rem/types';
 import { isOperationSuppressed, SuppressionLease } from './operation_suppression';
 
@@ -49,7 +52,7 @@ function schedule(plugin: ReactRNPlugin, ms: number, attempts = 0): void {
     waiting.clear();
     running = true;
     try {
-      const count = await fillIn(plugin, ids);
+      const { filled: count } = await fillIn(plugin, ids);
       if (count) console.log(`[HandTagged] gave ${count} Rem(s) tagged by hand their properties`);
     } catch (error) {
       console.error('[HandTagged] failed', error);
@@ -104,12 +107,31 @@ async function ancestorsFirst(plugin: ReactRNPlugin, rems: PluginRem[]): Promise
   return [...rems].sort((a, b) => depths.get(a._id)! - depths.get(b._id)!);
 }
 
-/** Gives those of `ids` that are tagged by hand their properties; how many there were. */
-export async function fillIn(plugin: ReactRNPlugin, ids: string[]): Promise<number> {
-  const tagged: PluginRem[] = [];
-  for (const rem of (await plugin.rem.findMany(ids)) ?? []) if (await readHandTagged(plugin, rem)) tagged.push(rem);
-  if (!tagged.length) return 0;
+export interface FillInResult {
+  filled: number;
+  failed: number;
+}
 
+/** The command: every Rem of the knowledge base that is tagged by hand and still empty. */
+export async function fillInAll(plugin: ReactRNPlugin): Promise<FillInResult> {
+  while (running) await new Promise((resolve) => setTimeout(resolve, 200)); // a paste, being filled in
+  running = true;
+  try {
+    const tagged = await (await plugin.powerup.getPowerupByCode(powerupCode))?.taggedRem();
+    return await fillIn(plugin, (tagged ?? []).map((rem) => rem._id));
+  } finally {
+    running = false;
+  }
+}
+
+/** Gives those of `ids` that are tagged by hand their properties. */
+export async function fillIn(plugin: ReactRNPlugin, ids: string[]): Promise<FillInResult> {
+  const rems = (await plugin.rem.findMany(ids)) ?? [];
+  const empty = await mapWithConcurrency(rems, LOAD_CONCURRENCY, async (rem) => !!(await readHandTagged(plugin, rem)));
+  const tagged = rems.filter((_, i) => empty[i]);
+  if (!tagged.length) return { filled: 0, failed: 0 };
+
+  let failed = 0;
   const lease = new SuppressionLease(plugin);
   const entries = new Map<string, IncrementalRem>();
   await lease.start();
@@ -132,6 +154,7 @@ export async function fillIn(plugin: ReactRNPlugin, ids: string[]): Promise<numb
         const entry = await getIncrementalRemFromRem(plugin, rem);
         if (entry) entries.set(rem._id, entry);
       } catch (error) {
+        failed++;
         console.error('[HandTagged] could not give this Rem its properties', rem._id, error);
       }
     }
@@ -139,5 +162,5 @@ export async function fillIn(plugin: ReactRNPlugin, ids: string[]): Promise<numb
   } finally {
     await lease.release();
   }
-  return entries.size;
+  return { filled: entries.size, failed };
 }

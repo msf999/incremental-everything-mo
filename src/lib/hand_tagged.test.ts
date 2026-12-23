@@ -6,7 +6,7 @@ import { allIncrementalRemKey, dismissedPowerupCode, ieSettingsValuesKey, poweru
 import type { IncrementalRem } from './incremental_rem/types';
 import { OPERATION_ACTIVE_KEY } from './operation_suppression';
 
-const { fillIn, noteHandTagged, readHandTagged } = require('./hand_tagged') as typeof import('./hand_tagged');
+const { fillIn, fillInAll, noteHandTagged, readHandTagged } = require('./hand_tagged') as typeof import('./hand_tagged');
 
 const DAY = 86400000;
 const NAMES: Record<string, string> = { priority: 'Priority', nextRepDate: 'Next Rep Date', rotation: 'Rotation', firstAdded: 'First Added' };
@@ -50,6 +50,9 @@ const plugin: any = {
     findOne: async (id: string) => (rems.has(id) ? sdkRem(rems.get(id)!) : undefined),
     findMany: async (ids: string[]) => ids.filter((id) => rems.has(id)).map((id) => sdkRem(rems.get(id)!)),
   },
+  powerup: {
+    getPowerupByCode: async (code: string) => ({ taggedRem: async () => [...rems.values()].filter((r) => r.tags.has(code)).map(sdkRem) }),
+  },
   richText: {
     toString: async (text: any[]) => text.filter((t) => typeof t === 'string').join(''),
     rem: (rem: { _id: string }) => ({ value: async () => [{ i: 'q', _id: rem._id }] }),
@@ -87,7 +90,7 @@ describe('a Rem tagged #Incremental by hand', () => {
 
   it('gets the priority and the rotation of the nearest incremental ancestor, its dates and a history', async () => {
     pasted('a', 'section');
-    assert.equal(await fillIn(plugin, ['a']), 1);
+    assert.deepEqual(await fillIn(plugin, ['a']), { filled: 1, failed: 0 });
     assert.equal(text('a', 'priority'), '23');
     assert.equal(text('a', 'rotation'), 'every 2 weeks');
     assert.equal(text('a', 'firstAdded')._id, `day ${day(new Date())}`);
@@ -144,8 +147,37 @@ describe('a Rem tagged #Incremental by hand', () => {
     pasted('damaged', 'section', { unreadable: true });
     add('row', 'damaged', { text: [{ i: 'q', _id: 'slot priority' }], backText: ['12'] });
     for (const id of ['plain', 'old', 'damaged']) assert.equal(await readHandTagged(plugin, sdkRem(rems.get(id)!)), null, id);
-    assert.equal(await fillIn(plugin, ['plain', 'old', 'damaged', 'gone']), 0);
+    assert.deepEqual(await fillIn(plugin, ['plain', 'old', 'damaged', 'gone']), { filled: 0, failed: 0 });
     assert.equal(session.has(OPERATION_ACTIVE_KEY), false);
+  });
+
+  it('from before is found by the command, which leaves the others alone and finds nothing the second time', async () => {
+    pasted('g', 'section');
+    pasted('h', 'g', { values: new Map([['priority', ['7']]]) });
+    pasted('old', 'section', { values: new Map([['nextRepDate', [{ i: 'q', _id: 'day 2026-12-30' }]]]) });
+    assert.deepEqual(await fillInAll(plugin), { filled: 2, failed: 0 });
+    assert.deepEqual([text('g', 'priority'), text('h', 'priority')], ['23', '7']);
+    assert.equal(text('old', 'priority'), undefined);
+    assert.equal(cached('old'), undefined);
+    assert.deepEqual(await fillInAll(plugin), { filled: 0, failed: 0 });
+  });
+
+  it('that cannot be written is counted, and the command goes on with the next one', async () => {
+    pasted('i', 'section');
+    pasted('j', 'section');
+    const findMany = plugin.rem.findMany;
+    plugin.rem.findMany = async (ids: string[]) =>
+      (await findMany(ids)).map((rem: any) => (rem._id === 'i' ? { ...rem, setPowerupProperty: async () => Promise.reject(new Error('no')) } : rem));
+    const say = console.error;
+    console.error = () => undefined;
+    try {
+      assert.deepEqual(await fillInAll(plugin), { filled: 1, failed: 1 });
+    } finally {
+      console.error = say;
+      plugin.rem.findMany = findMany;
+    }
+    assert.equal(text('j', 'priority'), '23');
+    assert.equal(session.get(OPERATION_ACTIVE_KEY), false);
   });
 
   it('is filled in once it has settled, after another job of the plugin, and only once', async () => {

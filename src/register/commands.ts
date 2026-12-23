@@ -230,6 +230,7 @@ import type { QueueCommandTarget } from '../lib/queue_target'; // FORK (2026-10-
 // (runNextInQueueAction) and Ctrl+G still save first and go on after, so they keep them.
 import { handleNextRepetitionClick } from '../lib/incremental_rem';
 import { openFromQueue } from '../lib/open_from_queue'; // FORK (2026-12-23)
+import { fillInAll } from '../lib/hand_tagged'; // FORK (2026-12-23)
 import { addPageToHistory, getIncrementalReadingPosition, resolveSessionBookmarkCarry } from '../lib/pdfUtils';
 import {
   searchBrowseAckKey,
@@ -2059,6 +2060,23 @@ export async function registerCommands(plugin: ReactRNPlugin) {
       // command rebuilds it too (the index widget re-reads the cache on this key).
       await plugin.storage.setSession(priorityBandColorsReloadKey, Date.now());
       await plugin.app.toast(`IncRem cache rebuilt: ${loaded.length} Incremental Rems.`);
+    },
+  });
+
+  // FORK (2026-12-23, owner request): a Rem pasted with #[[Incremental]] gets its properties by itself since
+  // 1.0.318 (lib/hand_tagged.ts). This is for those pasted before, or while the plugin was not running. One
+  // toast, at the end: RemNote shows a plugin's toasts at most every 10 seconds and drops the rest.
+  plugin.app.registerCommand({
+    id: 'fill-in-empty-properties',
+    name: 'Fill In Empty Properties',
+    description:
+      'Gives every Incremental Rem that has no properties, because its tag was pasted or typed, a priority, a rotation and dates, as Opt+X does.',
+    action: async () => {
+      const { filled, failed } = await fillInAll(plugin);
+      const rems = (n: number) => `${n} Incremental Rem${n === 1 ? '' : 's'}`;
+      const done = filled ? `Gave ${rems(filled)} ${filled === 1 ? 'its' : 'their'} properties.` : '';
+      const not = failed ? `${rems(failed)} could not be changed; the browser console says why.` : '';
+      await plugin.app.toast([done, not].filter(Boolean).join(' ') || 'No Incremental Rem is without its properties.');
     },
   });
 

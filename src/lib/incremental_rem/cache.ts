@@ -289,7 +289,7 @@ export async function removeIncrementalRemCache(
  * it is what lets a widget's call get answered in milliseconds instead of waiting
  * behind thousands (the old 500-Rem Promise.all batches kept ~5,000 in flight).
  */
-const LOAD_CONCURRENCY = 24;
+export const LOAD_CONCURRENCY = 24; // FORK: exported, with the function below, for hand_tagged.ts
 
 /** Reused entries compared against the database before trusting the copy. */
 const WARM_SELF_CHECK_SAMPLE = 100;
@@ -300,7 +300,7 @@ const WARM_SELF_CHECK_MAX_MISMATCH_SHARE = 0.05;
 /** The copy (~8 MB) is written this long after a load, clear of the startup rush. */
 const PERSIST_DELAY_MS = 30_000;
 
-async function mapWithConcurrency<T, R>(
+export async function mapWithConcurrency<T, R>(
   items: T[],
   limit: number,
   fn: (item: T) => Promise<R>
