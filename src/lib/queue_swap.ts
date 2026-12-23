@@ -38,18 +38,20 @@ export function remInSlot(ctx: SlotContext, swap: QueueSlotSwap | null): string 
  * The order Another draws from: a shuffle of all of `due` in which a higher priority is more likely to
  * come early (the queue's own lottery, over the whole list whatever the queue's randomness is). The
  * last few set aside follow, oldest first, so that none comes straight back. `due` is sorted by
- * priority; in Practice in Order it is in the document's order and stays so.
+ * priority.
+ *
+ * In Practice in Order it is in the document's order and stays so, and everything set aside waits at
+ * the end: pressing on goes through the whole document, then round again. (With only the last few
+ * waiting, seven items went 1, 3, 4, 5 and back to 1; the last two were never offered.)
  */
 export function orderForAnother<T extends { remId: string }>(
   due: T[],
   aside: string[],
   options: { inOrder: boolean; weightK: number }
 ): T[] {
-  const last = aside
-    .filter((id) => due.some((x) => x.remId === id))
-    .reverse()
-    .slice(0, Math.min(REST, Math.floor(due.length / 2)))
-    .reverse();
+  const waiting = aside.filter((id) => due.some((x) => x.remId === id));
+  const atTheEnd = options.inOrder ? waiting.length : Math.min(REST, Math.floor(due.length / 2));
+  const last = waiting.slice(Math.max(0, waiting.length - atTheEnd));
   const order = due.filter((x) => !last.includes(x.remId));
   if (!options.inOrder) applyPriorityWeightedLottery(order, 1, options.weightK);
   return [...order, ...last.flatMap((id) => due.filter((x) => x.remId === id))];

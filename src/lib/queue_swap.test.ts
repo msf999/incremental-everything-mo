@@ -44,12 +44,12 @@ describe('the order Another draws from', () => {
   });
 
   /** Another pressed `presses` times in a queue with `n` due: what was on screen. */
-  const run = (n: number, presses: number) => {
+  const run = (n: number, presses: number, inOrder = false) => {
     let shown = 'r0';
     let aside: string[] = [];
     const seen = [shown];
     for (let i = 0; i < presses; i++) {
-      const next = orderForAnother(items(n).filter((x) => x.remId !== shown), aside, options)[0].remId;
+      const next = orderForAnother(items(n).filter((x) => x.remId !== shown), aside, { ...options, inOrder })[0].remId;
       aside = [...aside.filter((id) => id !== next), shown];
       shown = next;
       seen.push(shown);
@@ -77,6 +77,13 @@ describe('the order Another draws from', () => {
 
   it("keeps the document's order in Practice in Order", () => {
     assert.deepEqual(ids(orderForAnother(items(6), ['r1'], { ...options, inOrder: true })), ['r0', 'r2', 'r3', 'r4', 'r5', 'r1']);
+  });
+
+  it('goes through the whole document there before it comes round again', () => {
+    for (const n of [2, 7, 30]) {
+      const round = ids(items(n));
+      assert.deepEqual(run(n, 2 * n, true), [...round, ...round, 'r0']);
+    }
   });
 });
 
