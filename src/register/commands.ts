@@ -161,7 +161,6 @@ import {
 import { getPerformanceMode } from '../lib/utils';
 import { handleReviewInEditorRem } from '../lib/review_actions';
 import { remTitleEndsWithOpenLinkTag, extractExternalHttpUrlsFromRem, remDocumentUrl } from '../lib/open_editor_link_tag';
-import { determineIncRemType } from '../lib/incRemHelpers';
 import { resolveQueueCommandTarget } from '../lib/queue_target';
 import { getQueueVisibleCard } from '../lib/queue_visible_card';
 import { pressCycleImageSize } from '../lib/image_size_session';
@@ -228,8 +227,9 @@ import { describeTogglePlan, resolveTogglePlan } from '../lib/toggle_incremental
 import type { QueueCommandTarget } from '../lib/queue_target'; // FORK (2026-10-10)
 // FORK (10297b3 sync): upstream's Next and Dismiss bodies became background review jobs
 // (lib/incremental_rem/review_jobs.ts) and dropped these imports. The fork's keyboard Next
-// (runNextInQueueAction) and Ctrl+G still save first and advance after, so they keep them.
+// (runNextInQueueAction) and Ctrl+G still save first and go on after, so they keep them.
 import { handleNextRepetitionClick } from '../lib/incremental_rem';
+import { openFromQueue } from '../lib/open_from_queue'; // FORK (2026-12-23)
 import { addPageToHistory, getIncrementalReadingPosition, resolveSessionBookmarkCarry } from '../lib/pdfUtils';
 import {
   searchBrowseAckKey,
@@ -4101,7 +4101,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
   });
 
   // Open Incremental Editor command (Ctrl+G)
-  // Same as Open Editor answer button: open external URLs, optionally open the Rem document, advance queue.
+  // Same as Open Editor answer button: open external URLs, or the Rem's document.
   // FORK (2026-11-21, owner request): and Ctrl+Shift+G, Open's new-tab part — the same, except
   // that the Rem opens in a new browser tab, before the review, and the queue goes on in this
   // one. Both commands run this body.
@@ -4193,32 +4193,20 @@ export async function registerCommands(plugin: ReactRNPlugin) {
         }
       }
 
-      if (alreadyReviewed) {
+      // FORK (2026-12-23, owner report, reproduced live): the Rem opens from the item itself. The
+      // queue used to move on first, so the next card showed until the document took its place
+      // (lib/open_from_queue.ts). It moves on only when it stays open: a link or a new tab.
+      const opensHere = !skipRemDocument && !inNewTab;
+      if (!alreadyReviewed) {
+        await handleNextRepetitionClick(plugin, incRemInfo, { advanceQueue: !opensHere });
+      } else if (!opensHere) {
         await plugin.queue.removeCurrentCardFromQueue(); // FORK (2026-10-11): move on, nothing recorded
-      } else {
-        await handleNextRepetitionClick(plugin, incRemInfo);
       }
-
-      if (!skipRemDocument && !inNewTab) {
-        // FORK (2026-08-14, bug-hunt #36): the button's openEditorAction wraps this
-        // and toasts on failure; the command did not, so a throw here rejected the
-        // action AFTER the review had been recorded and the card removed — silent
-        // to the user, who is left wondering why nothing opened.
-        try {
-          const incRemType = await determineIncRemType(plugin, rem);
-          if (incRemType === 'pdf-note') {
-            await rem.openRemAsPage();
-          } else {
-            await plugin.window.openRem(rem);
-          }
-        } catch (error) {
-          console.error('[open-incremental-editor] failed to open document', error);
-          await plugin.app.toast('Error opening document');
-        }
+      if (opensHere) {
+        await openFromQueue(plugin, rem);
+        return;
       }
-      // FORK (2026-10-11): an (OpenLink) item stays in the queue, so the next press must not
-      // reach the item just left (waitForNextQueueItem); after opening a document this returns
-      // at once.
+      // FORK (2026-10-11): the next press must not reach the item just left.
       await waitForNextQueueItem(remId);
   };
 

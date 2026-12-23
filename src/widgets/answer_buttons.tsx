@@ -135,15 +135,14 @@ import {
   remnoteEnvironmentId, // FORK (2026-11-21): Open's new tab
   rotationWeekendId, // FORK (2026-11-21): which days a Rotation's weekend is
 } from '../lib/consts';
-import { getIncrementalRemFromRem, handleNextRepetitionClick, handleNextRepetitionManualOffset, rescheduleWithoutReview, updateReviewRemData, requestQueueDashboardRefocus } from '../lib/incremental_rem';
+import { getIncrementalRemFromRem, handleNextRepetitionClick, handleNextRepetitionManualOffset, rescheduleWithoutReview, requestQueueDashboardRefocus } from '../lib/incremental_rem';
 import { parseRotation, describeRotation, ROTATION_HELP } from '../lib/rotation'; // FORK (2026-11-14): Rotation in plain language
-import { removeIncrementalRemCache, updateIncrementalRemCache } from '../lib/incremental_rem/cache';
+import { removeIncrementalRemCache } from '../lib/incremental_rem/cache';
 import { IncrementalRem } from '../lib/incremental_rem';
 import type { SlimIncRem } from '../lib/incremental_rem/cache';
 import { percentileToHslColor, calculateRelativePercentile, calculateVolumeBasedPercentile, calculateWeightedShield } from '../lib/utils';
 import { getActivePdfForIncRem, findHTMLinRem, addPageToHistory, getPageHistory, getIncrementalReadingPosition, resolveSessionBookmarkCarry } from '../lib/pdfUtils';
 import { FORK_FEATURES } from '../lib/fork_gates';
-import { beginQueueActionSuppression, endOperationSuppression } from '../lib/operation_suppression'; // FORK (2026-10-10)
 import {
   QueueDistribution,
   shouldShowQueueInfoBar,
@@ -157,7 +156,8 @@ import { resolveRemTextForBreadcrumb } from '../lib/richTextRemRefs';
 import { QueueSessionCache } from '../lib/card_priority';
 import { WeightedShieldTooltip } from '../components';
 import { shouldUseLightMode } from '../lib/mobileUtils';
-import { getHtmlSourceUrl, determineIncRemType } from '../lib/incRemHelpers';
+import { getHtmlSourceUrl } from '../lib/incRemHelpers';
+import { openFromQueue } from '../lib/open_from_queue'; // FORK (2026-12-23)
 import { transferToDismissed } from '../lib/dismissed';
 import { setPendingReviewNote, getPendingReviewNote, MAX_NOTE_LENGTH } from '../lib/history_notes';
 import { addToIncrementalHistory } from '../lib/history_utils';
@@ -707,19 +707,8 @@ export function AnswerButtons() {
     externalUrls?.forEach((url) => window.open(url, '_blank'));
   };
 
-  const openEditorAction = async (incRemTypeOverride?: string) => {
-    try {
-      const incRemType = incRemTypeOverride ?? await determineIncRemType(plugin, rem);
-      if (incRemType === 'pdf-note') {
-        await rem.openRemAsPage();
-      } else {
-        await plugin.window.openRem(rem);
-      }
-    } catch (error) {
-      console.error('Error opening document:', error);
-      plugin.app.toast('Error opening document');
-    }
-  };
+  const shouldSkipRemDocumentForOpenEditor =
+    remTitleEndsWithOpenLinkTagState === true && (externalUrls?.length ?? 0) > 0;
 
   // FORK (2026-08-14): the processed state's Open Editor. Same navigation as the
   // normal one — (OpenLink) policy included — but it records NO review and leaves
@@ -728,66 +717,26 @@ export function AnswerButtons() {
   const openEditorWithoutReview = async () => {
     // Synchronous first, so the user-gesture token survives for window.open.
     openExternalLinkTabsWhenOpenLinkTagged();
-    const skipRemDocument = shouldSkipRemDocumentForOpenEditor;
-    // FORK (2026-10-10, reproduced live — "Open does nothing after Next, then back"):
-    // resolve the item's type BEFORE the paired dispatch, as performOpenEditorFlow
-    // does. openEditorAction() without it starts with determineIncRemType — several
-    // round trips — and removeCurrentCardFromQueue tears this sandbox down first, so
-    // the queue advanced but openRem was never sent: the editor did not open.
-    const incRemType = skipRemDocument ? undefined : await determineIncRemType(plugin, rem);
-    // Dispatch together: removeCurrentCardFromQueue can tear down this sandbox
-    // before a later await would resolve (same reason as the Dismiss path).
-    await Promise.allSettled([
-      plugin.queue.removeCurrentCardFromQueue(),
-      skipRemDocument ? Promise.resolve() : openEditorAction(incRemType),
-    ]);
+    if (shouldSkipRemDocumentForOpenEditor) await plugin.queue.removeCurrentCardFromQueue();
+    else await openFromQueue(plugin, rem);
   };
 
-  const shouldSkipRemDocumentForOpenEditor =
-    remTitleEndsWithOpenLinkTagState === true && (externalUrls?.length ?? 0) > 0;
-
-  /** "(OpenLink)" + URLs: external tabs, no Rem doc; else Rem document only, then advance. */
+  /**
+   * "(OpenLink)" + URLs: external tabs, no Rem doc, and the queue moves on. Otherwise the Rem's
+   * document only. FORK (2026-12-23, owner request): it opens from the item itself, without
+   * moving the queue on, so that no other card shows in between (lib/open_from_queue.ts).
+   * The review is saved first: this widget goes with the queue. When it could not be saved
+   * (handleNextRepetitionClick has said so) the item stays due, and the Rem opens all the same.
+   */
   const performOpenEditorFlow = async () => {
-    const skipRemDocument = shouldSkipRemDocumentForOpenEditor;
     openExternalLinkTabsWhenOpenLinkTagged();
-    if (skipRemDocument) {
+    if (shouldSkipRemDocumentForOpenEditor) {
       await handleNextClick();
       return;
     }
     await capturePdfPageHistoryIfNeeded();
-    try {
-      await beginQueueActionSuppression(plugin); // FORK (2026-10-10): a lease — see operation_suppression
-      const reviewResult = await updateReviewRemData(plugin, incRemInfo);
-      // FORK (2026-08-14, bug-hunt #9): null means the write failed — do not
-      // advance past an item that was not actually reviewed. Opening the editor
-      // without advancing is fine (and arguably what the user wants next), but
-      // the queue must keep the item; updateReviewRemData has already toasted.
-      if (!reviewResult) {
-        // FORK (2026-10-11, review): lift the lease first — opening the editor tears this
-        // widget down before the finally runs (lib/operation_suppression.ts).
-        await endOperationSuppression(plugin);
-        await openEditorAction();
-        return;
-      }
-      // FORK (10297b3 sync, review): the day, not the raw time — see handleNextRepetitionClick.
-      const updatedIncRem: IncrementalRem = {
-        ...incRemInfo,
-        nextRepDate: dayjs(reviewResult.newNextRepDate).startOf('day').valueOf(),
-        history: reviewResult.newHistory,
-      };
-      await updateIncrementalRemCache(plugin as any, updatedIncRem);
-      const incRemType = await determineIncRemType(plugin, rem);
-      // FORK (2026-10-10): lift the suppression before the dispatch — the teardown below
-      // stops the finally from ever running (lib/operation_suppression.ts).
-      await endOperationSuppression(plugin);
-      // Dispatch both critical operations before widget teardown can interrupt either.
-      await Promise.allSettled([
-        plugin.queue.removeCurrentCardFromQueue(),
-        openEditorAction(incRemType),
-      ]);
-    } finally {
-      await plugin.storage.setSession('plugin_operation_active', false);
-    }
+    await handleNextRepetitionClick(plugin, incRemInfo, { advanceQueue: false });
+    await openFromQueue(plugin, rem);
   };
 
   // FORK (2026-11-21, owner request): Open's ↗ part — what Ctrl+Shift+G does. Open opens the
@@ -822,31 +771,10 @@ export function AnswerButtons() {
       await runManualNext(offsetDays);
       return;
     }
-    const incRemType = await determineIncRemType(plugin, rem);
-    // FORK (2026-08-15, review §2.4): AWAIT the review before navigating.
-    //
-    // This used to be Promise.allSettled([runManualNext, openEditorAction]) — both
-    // started together. openEditorAction reaches openRem on its first tick while the
-    // write has ~6 sequential awaits ahead of it, so the widget could be torn down
-    // mid-write. Deviation 6 states the rule ("scheduling runs before navigation so
-    // the widget is not destroyed before the review is recorded") and the sibling
-    // performOpenEditorFlow follows it. It also defeated the #9 guard: a "could not
-    // save" toast surfaced after the user had already left the queue.
-    //
-    // FORK (2026-10-11, reproduced live): but not the queue ADVANCE. Awaiting all of
-    // runManualNext, which ends by removing the card, let the advance tear this widget
-    // down first: the review was recorded, the queue moved on, the editor never opened.
-    // Record the review without advancing, then send both together — performOpenEditorFlow's
-    // order. A failed write (already toasted) opens the editor and keeps the item, as there.
-    const saved = await handleNextRepetitionManualOffset(plugin, incRemInfo, offsetDays, { advanceQueue: false });
-    if (!saved) {
-      await openEditorAction(incRemType);
-      return;
-    }
-    await Promise.allSettled([
-      plugin.queue.removeCurrentCardFromQueue(),
-      openEditorAction(incRemType),
-    ]);
+    // FORK (2026-08-15, review §2.4): AWAIT the review before navigating — the navigation tears
+    // this widget down, and a write it interrupts is lost. As performOpenEditorFlow does.
+    await handleNextRepetitionManualOffset(plugin, incRemInfo, offsetDays, { advanceQueue: false });
+    await openFromQueue(plugin, rem);
   };
 
   // FORK (2026-08-14, bug-hunt #52 + #59): `!== null`, not truthiness —

@@ -506,9 +506,13 @@ export async function requestQueueDashboardRefocus(plugin: RNPlugin, source: str
 
 export async function handleNextRepetitionClick(
   plugin: RNPlugin,
-  incRem: IncrementalRem | undefined
-) {
-  if (!incRem) return;
+  incRem: IncrementalRem | undefined,
+  // FORK (2026-12-23): `advanceQueue: false` records the review and stops there, as in
+  // handleNextRepetitionManualOffset: Open and Ctrl+G open the Rem from the item itself
+  // (../open_from_queue). Returns whether the review was saved.
+  options?: { advanceQueue?: boolean }
+): Promise<boolean> {
+  if (!incRem) return false;
 
   try {
     await beginQueueActionSuppression(plugin); // FORK (2026-10-10): a lease — see operation_suppression
@@ -521,7 +525,7 @@ export async function handleNextRepetitionClick(
     // looking reviewed while its date and history were unchanged — due again next
     // session with no record of the repetition. Leave it in place instead;
     // updateReviewRemData has already toasted.
-    if (!reviewResult) return;
+    if (!reviewResult) return false;
 
     // 2. Manually patch the object using the new data
     // FORK (10297b3 sync, review): the day, not the raw time. The Rem stores the Daily Document
@@ -537,6 +541,10 @@ export async function handleNextRepetitionClick(
 
     // 3. Update the cache with guaranteed fresh data
     await updateIncrementalRemCache(plugin as any, updatedIncRem);
+    if (options?.advanceQueue === false) {
+      await endOperationSuppression(plugin); // FORK (2026-12-23): before the caller opens the Rem
+      return true;
+    }
 
     // Keep the sleep to be safe
     await sleep(150);
@@ -551,6 +559,7 @@ export async function handleNextRepetitionClick(
     await markLeftAfterReview(plugin, incRem.remId); // FORK (2026-11-14)
     await plugin.queue.removeCurrentCardFromQueue();
     void noteIfStillOnItem(plugin, incRem.remId); // FORK (2026-11-14)
+    return true;
   } finally {
     await plugin.storage.setSession('plugin_operation_active', false);
   }
@@ -566,8 +575,7 @@ export async function handleNextRepetitionManualOffset(
   offsetDays: number,
   // FORK (2026-10-11, reproduced live): `advanceQueue: false` records the review and stops
   // there. The offset picker's "Open in …" needs that: advancing in here tore its widget down
-  // before it could open the editor, so the editor never opened. It then sends the advance
-  // and the editor open together itself, as performOpenEditorFlow does.
+  // before it could open the editor, so the editor never opened.
   options?: { advanceQueue?: boolean }
 ): Promise<boolean> {
   if (!incRem) {
@@ -650,7 +658,7 @@ export async function handleNextRepetitionManualOffset(
     void markLeftAfterReview(plugin, incRem.remId);
 
     if (options?.advanceQueue === false) {
-      await endOperationSuppression(plugin); // FORK (2026-10-11): the caller advances
+      await endOperationSuppression(plugin); // FORK (2026-10-11): before the caller opens the Rem
       return true;
     }
     await requestQueueDashboardRefocus(plugin, 'handleNextRepetitionManualOffset');
