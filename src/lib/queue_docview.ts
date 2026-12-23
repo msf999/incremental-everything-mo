@@ -35,18 +35,18 @@
 //    a bullet of the item, H skipped the item, so did the right arrow, and J was swallowed;
 //    whoever has letters bound to answers rates or skips with ordinary typing. The title is worse
 //    still: there every key is refused. Reproduced live in both queue layouts. The plugin runs
-//    sandboxed: it cannot listen to keys in RemNote's page or set that focus, and the SDK's
-//    stealKeys blocks a key everywhere (omnibar and sidebar included) without typing it.
+//    sandboxed: it cannot listen to keys in RemNote's page or set that focus. The SDK's stealKeys
+//    does hand it a key (its event comes with the plugin's id as listener key), but takes that key
+//    from everything, omnibar and sidebar included, without typing it.
 //
 //    The rule: in the queue view nothing takes the caret — `-webkit-user-modify: read-only` on
 //    every editable element of the overlay — so a key can never be half-typed, half-shortcut.
 //    Text can still be selected (extracts), links and checkboxes still work. The empty space under
 //    a document, which adds a bullet on click, takes no clicks. Writing happens where RemNote
-//    does track the focus: the notes sidebar (✎ Open in sidebar) and the preview popup (Ctrl+P,
-//    widgets/inc_rem_preview.tsx), both verified with the same keys — and, since the b01355e
-//    sync, upstream's editor panel over the card (✎ Edit; rule 3), verified the same way. Not in RemNote's phone and
-//    tablet apps (lib/mobile_experiments.ts, `isMobileApp`): the queue view there has no sidebar
-//    button and no Ctrl+P, so it is the one place to write, and it was not part of this.
+//    does track the focus: upstream's editor panel over the card (✎ Edit; rule 3) and the preview
+//    popup (Ctrl+P, widgets/inc_rem_preview.tsx), both verified with the same keys. Not in
+//    RemNote's phone and tablet apps (lib/mobile_experiments.ts, `isMobileApp`): there is no
+//    Ctrl+P there, and ✎ Edit has not been tried on a phone yet.
 //
 // Both rules also go on the page of a RemNote video Rem in the queue (components/
 // NativeVideoViewer.tsx; owner decision 2026-11-15, "the same should apply"). On RemNote 1.30 that
