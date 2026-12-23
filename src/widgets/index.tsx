@@ -392,8 +392,8 @@ async function onActivate(plugin: ReactRNPlugin) {
 
   // Mobile and Web Browser Light Mode Features
   await handleMobileDetectionOnStartup(plugin);
-  // MOBILE-EXPERIMENT M5/M6 (lib/mobile_experiments.ts): labels and the reveal rule for
-  // RemNote's queue overlay. Registers nothing outside RemNote's phone and tablet apps.
+  // MOBILE-EXPERIMENT (lib/mobile_experiments.ts): the rules for RemNote's side of the queue
+  // on a phone. Registers nothing outside RemNote's phone and tablet apps.
   await registerMobileExperimentCss(plugin);
   // FORK (2026-11-14): a document shown in the queue opens at its top and is not typed into
   // (lib/queue_docview.ts).

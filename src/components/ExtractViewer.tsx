@@ -12,7 +12,7 @@ import {
   getDescendantsExcludingSlots
 } from '../lib/powerupSlotFilter';
 import { CardPriorityInfo } from '../lib/card_priority';
-import { MOBILE_DOCVIEW_CLASS, isMobileApp, mobileExperiment, tagMobileDocumentOverlay } from '../lib/mobile_experiments'; // MOBILE-EXPERIMENT
+import { MOBILE_DOCVIEW_CLASS, MOBILE_FOOTER_HEIGHT, isMobileApp, mobileExperiment, tagMobileDocumentOverlay } from '../lib/mobile_experiments'; // MOBILE-EXPERIMENT
 import { queueDocviewClassName } from '../lib/queue_docview'; // FORK (2026-11-14)
 // FORK (b01355e sync, Deviation 19): upstream's editor over the card, opened from the footer.
 import { closeExtractEditor, ExtractEditorTarget, openExtractEditor } from '../lib/extract_editor';
@@ -569,12 +569,14 @@ export function ExtractViewer({ rem, plugin, topRightClearance = 0 }: ExtractVie
           borderColor: '#e5e7eb',
           backgroundColor: isMetadataLoading ? 'rgba(0,0,0,0.05)' : 'transparent',
           ...(M1_INLINE_LAYOUT ? M1_STYLES.footer : {}), // MOBILE-EXPERIMENT M1
-          ...(M2_COMPACT_FOOTER ? { paddingTop: 6, paddingBottom: 6 } : {}), // MOBILE-EXPERIMENT M2
+          // MOBILE-EXPERIMENT M2: one line of a fixed height — RemNote's overlay ends where it
+          // starts (OVERLAY_EDGES_CSS, lib/mobile_experiments.ts).
+          ...(M2_COMPACT_FOOTER ? { paddingTop: 6, paddingBottom: 6, height: MOBILE_FOOTER_HEIGHT, boxSizing: 'border-box' as const, overflow: 'hidden' } : {}),
         }}
       >
         <div className={`text-xs text-gray-500 dark:text-gray-400${M2_COMPACT_FOOTER ? ' ie-m4-dim' : ''}`}>
-          <div className="flex items-center gap-4 flex-wrap" style={M1_INLINE_LAYOUT ? M1_STYLES.footerRow : undefined /* MOBILE-EXPERIMENT M1 */}>
-            <span>
+          <div className="flex items-center gap-4 flex-wrap" style={M1_INLINE_LAYOUT ? { ...M1_STYLES.footerRow, ...(M2_COMPACT_FOOTER ? { flexWrap: 'nowrap' as const } : {}) } : undefined /* MOBILE-EXPERIMENT M1, M2 */}>
+            <span style={M2_COMPACT_FOOTER ? { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } : undefined /* MOBILE-EXPERIMENT M2 */}>
               {isContextLoading ? 'Loading...' : (hasDocumentPowerup ? 'Document' : 'Extract')} • Incremental Rem
             </span>
             {M2_COMPACT_FOOTER ? null /* MOBILE-EXPERIMENT M2: one line on a phone */ : isMetadataLoading ? (

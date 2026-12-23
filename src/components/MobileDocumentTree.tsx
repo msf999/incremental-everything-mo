@@ -5,9 +5,9 @@
 // A Document in the queue body on a phone: its name, drawn by the plugin, above RemNote's
 // own hierarchy tree of its children (the SDK's RemHierarchyEditorTree — real formatting,
 // editable). The tree leaves out the Rem itself and its property rows, hence the title
-// line. RemNote draws the tree in an overlay in its own page, sized from the placeholder
-// below; the rules registered for MOBILE_TREE_CLASS make that overlay scroll, clip what it
-// holds, and drop the tree's empty "add a Rem at the top" row (lib/mobile_experiments.ts).
+// line. RemNote draws the tree in an overlay in its own page, placed over the placeholder
+// below. The rules in lib/mobile_experiments.ts make that overlay scroll, end where the
+// footer line starts, and drop the tree's empty "add a Rem at the top" row.
 // Colours: classes ie-m4-fg / ie-m4-dim, defined by ExtractViewer for both themes.
 
 import { RNPlugin, RemHierarchyEditorTree, useTrackerPlugin } from '@remnote/plugin-sdk';

@@ -45,7 +45,7 @@ import { safeRemTextToString } from '../lib/pdfUtils';
 import { startIncRemEngagement, endIncRemEngagement } from '../lib/queue_session';
 import { FORK_FEATURES } from '../lib/fork_gates';
 import { useIESettingOptional } from '../lib/settings';
-import { mobileExperiment } from '../lib/mobile_experiments'; // MOBILE-EXPERIMENT
+import { MOBILE_QUEUE_PADDING, mobileExperiment } from '../lib/mobile_experiments'; // MOBILE-EXPERIMENT
 import { keepFocusWithRemNote } from '../lib/keep_focus_with_remnote'; // FORK (2026-10-11)
 import { remInSlot, slotOf } from '../lib/queue_swap'; // FORK (2026-12-23)
 // FORK (2026-11-14): fallback values for RemNote's --rn-clr-* variables, which never reach a
@@ -63,7 +63,7 @@ type ViewMode = 'isolated' | 'context';
 // MOBILE-EXPERIMENT M1 (lib/mobile_experiments.ts): the container's `box-border p-2` as
 // inline style, for the phone app's frame that RemNote's stylesheet never reaches.
 const M1_CONTAINER_STYLE = mobileExperiment('inlineLayout')
-  ? { boxSizing: 'border-box' as const, padding: 8 }
+  ? { boxSizing: 'border-box' as const, padding: MOBILE_QUEUE_PADDING }
   : {};
 
 export function QueueComponent() {
