@@ -108,6 +108,8 @@ import { recordRemChangeEvent } from '../lib/rem_change_tape';
 import { isOperationSuppressed } from '../lib/operation_suppression';
 import { registerTagSubtreeCSSListeners } from '../lib/tag_subtree_css';
 import { queueOfPath } from '../lib/queue_url'; // FORK (2026-11-15, R-038)
+import { queueRouteKind } from '../lib/queue_route'; // FORK (2026-12-23)
+import { rescueOpenQueue } from './callbacks'; // FORK (2026-12-23)
 
 // Debounce/timeout constants
 const CARD_PROCESSING_DEBOUNCE_MS = 2000;
@@ -1098,7 +1100,13 @@ export function registerQueueEnterListener(
       // soon as the scope is known — so the trailing primeQueuePrefetch call is gone.)
   };
 
+  // FORK (2026-12-23, review of the 87789a0 sync): what this listener has heard since the plugin
+  // started, for the activation bootstrap below — nothing, an entry that ran before the Incremental
+  // Rems were loaded ('early'), or a complete one.
+  let heardEntry = 'none' as 'none' | 'early' | 'complete';
+
   plugin.event.addListener(AppEvents.QueueEnter, undefined, async (data: { subQueueId?: string }) => {
+    if (heardEntry === 'none') heardEntry = 'early'; // from here on the stored lists are this visit's
     // FORK (2026-10-11, reproduced live): a 🔄 swap never outlives its queue session.
     // resetQueueSession clears both keys on QueueExit, but leaving the queue by navigation
     // (Open, a link, a document) fires no QueueExit, so the swap carried into the next
@@ -1113,6 +1121,8 @@ export function registerQueueEnterListener(
     // FORK (2026-11-15): … and no item has been "just reviewed" in a session that is only starting —
     // the queue widget's repeat check (widgets/queue.tsx) goes by this mark alone.
     await plugin.storage.setSession(queueLeftAfterReviewKey, null);
+    const listLoaded = await plugin.storage.getSession<boolean>('inc_rem_cache_fully_loaded');
+    heardEntry = listLoaded ? 'complete' : 'early'; // FORK (2026-12-23)
     await runQueueEnter(data);
   });
 
@@ -1141,10 +1151,8 @@ export function registerQueueEnterListener(
     .catch((): RemId[] => []);
   void (async () => {
     try {
-      const url = await plugin.window.getURL();
       // FORK (2026-11-15, R-038): the queue that is open, read from the URL (lib/queue_url.ts).
-      const openQueue = queueOfPath(url);
-      if (!openQueue.inQueue) return;
+      const openAtStart = queueOfPath(await plugin.window.getURL());
 
       // WAIT for the IncRem cache before running, or the pre-calculation reads an
       // empty cache and produces a session with 0 due IncRems — worse than doing
@@ -1158,6 +1166,16 @@ export function registerQueueEnterListener(
         if (await plugin.storage.getSession<boolean>('inc_rem_cache_fully_loaded')) break;
         await new Promise((r) => setTimeout(r, 400));
       }
+      // FORK (2026-12-23, review of the 87789a0 sync, each case reproduced live): the queue that is
+      // open NOW, and only if it has not been entered with the list loaded. Until then this entered
+      // the queue read before the wait, and nothing if there was none:
+      // - another queue opened during the wait was overwritten with the first one (a document's
+      //   queue got the whole knowledge base's Incremental Rems and counter);
+      // - a queue opened from an ordinary page during the wait ran its entry on an empty list and
+      //   was never looked at again: without flashcards it stayed on RemNote's finished screen.
+      const url = await plugin.window.getURL();
+      const openQueue = queueOfPath(url);
+      if (!openQueue.inQueue || heardEntry === 'complete') return;
       const loaded = await plugin.storage.getSession<boolean>('inc_rem_cache_fully_loaded');
       if (!loaded) {
         console.warn(
@@ -1166,10 +1184,9 @@ export function registerQueueEnterListener(
         );
       }
       console.log(
-        '[QueueEnter] plugin activated while the queue was already open — ' +
-          `running session pre-calculation now (the event itself was missed; waited ${
-            Date.now() - startedAt
-          }ms for the cache).`
+        `[QueueEnter] activation bootstrap: entering the open queue (${openQueue.subQueueId ?? 'daily'}) — ` +
+          (heardEntry === 'none' ? 'its event was missed' : 'it was opened before the Incremental Rems were loaded') +
+          `; waited ${Date.now() - startedAt}ms for the cache.`
       );
       // FORK (2026-10-11, review, reproduced live): runQueueEnter empties the session's seen
       // list, but this session has already shown items, and none of them may be served again
@@ -1181,16 +1198,21 @@ export function registerQueueEnterListener(
       // (10297b3 sync) All of them are read BEFORE queue entry re-runs and handed to it, because
       // upstream now primes the prefetch mid-handler — see restoreShown on runQueueEnter. None
       // of these keys is written by runQueueEnter itself.
-      const shown: RemId[] = [...((await seenBeforeRestart) || [])];
-      const held = await plugin.storage.getSession<RemId | null>(queueHeldCandidateKey);
-      if (held) shown.push(held);
-      if ((await plugin.queue.getCurrentQueueScreenType()) === QueueItemType.Plugin) {
-        const onScreen = await plugin.storage.getSession<RemId>(currentIncRemKey);
-        if (onScreen) shown.push(onScreen);
+      // (2026-12-23) Only for the visit they belong to: a queue opened since is a new one, and
+      // runQueueEnter carries over by itself what that has shown.
+      const shown: RemId[] = [];
+      if (heardEntry === 'none' && openAtStart.inQueue && openAtStart.subQueueId === openQueue.subQueueId) {
+        shown.push(...((await seenBeforeRestart) || []));
+        const held = await plugin.storage.getSession<RemId | null>(queueHeldCandidateKey);
+        if (held) shown.push(held);
+        if ((await plugin.queue.getCurrentQueueScreenType()) === QueueItemType.Plugin) {
+          const onScreen = await plugin.storage.getSession<RemId>(currentIncRemKey);
+          if (onScreen) shown.push(onScreen);
+        }
+        const swap = await plugin.storage.getSession<QueueSlotSwap | null>(queueSlotSwapKey);
+        if (swap?.slotRemId) shown.push(swap.slotRemId);
+        if (swap?.showRemId) shown.push(swap.showRemId);
       }
-      const swap = await plugin.storage.getSession<QueueSlotSwap | null>(queueSlotSwapKey);
-      if (swap?.slotRemId) shown.push(swap.slotRemId);
-      if (swap?.showRemId) shown.push(swap.showRemId);
       // FORK (2026-11-15, R-038, reproduced live): the document's queue, not the whole knowledge
       // base. With `subQueueId: undefined` a page reload or plugin restart inside a document's
       // queue set no document scope: the counter showed the whole knowledge base's numbers,
@@ -1200,6 +1222,8 @@ export function registerQueueEnterListener(
       await runQueueEnter({ subQueueId: openQueue.subQueueId }, shown);
       // Again afterwards: idempotent, and it covers a run in which neither prime was reached.
       if (shown.length) markShownThisSession(plugin, shown);
+      // FORK (2026-12-23, R-066): RemNote may be on its finished screen by now, with these items due.
+      if (queueRouteKind(url) === 'spaced') await rescueOpenQueue(plugin, openQueue.subQueueId);
     } catch (err) {
       console.error('[QueueEnter] activation bootstrap failed', err);
     }

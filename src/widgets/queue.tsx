@@ -280,8 +280,9 @@ export function QueueComponent() {
   // Says which Incremental Rem the queue has just put on screen, once per mount. Follow the
   // Queue in the Corpus Reader goes by it: QueueLoadCard names no Rem on an IncRem turn.
   // FORK (Deviation 16): `remId`, the rem on screen — a 🔄 swap shows another one than ctx.remId.
+  // FORK (Deviation 13): only with the Corpus Reader, the one thing that reads it.
   useEffect(() => {
-    if (!remId) return;
+    if (!remId || !FORK_FEATURES.corpusTools) return;
     plugin.storage.setSession(queueIncRemShownKey, { remId, at: Date.now() });
   }, [remId, plugin]);
 

@@ -36,6 +36,7 @@ import {
   refillNowIfDry, // FORK (2026-11-15, R-039)
   stillDueCountsHoldFor, // FORK (2026-11-15): the counter survives a rebuild for another mode
   takePrefetchedCandidate,
+  waitForPrimedPrefetch, // FORK (2026-12-23, R-066)
 } from '../lib/queue_prefetch';
 import { GetNextCardProbe, rescueEmptyQueueStart, resetEmptyQueueRescue } from '../lib/queue_empty_start';
 import { rearmEmptyQueueRescue } from '../lib/queue_empty_start'; // FORK (2026-11-15, R-039)
@@ -241,6 +242,25 @@ const emptyQueueProbe: GetNextCardProbe = {
   seq: () => callSeq,
   answeredWithIncRem: () => !!lastDecision?.remId,
 };
+
+/**
+ * FORK (2026-12-23, R-066, reproduced live): starts the empty-queue rescue for a queue RemNote has
+ * stopped asking about. GetNextCard, which starts it otherwise, is called when a card is popped. A
+ * queue without flashcards that was opened before the plugin was listening, or before the
+ * Incremental Rems were loaded, has had its last pop, and it stayed on the finished screen with
+ * Incremental Rems due until it was left and opened again. Called by the activation bootstrap
+ * (register/events.ts) after it has entered the open queue; for the 'normal' mode only, the one
+ * queue entry builds the candidates for.
+ */
+export async function rescueOpenQueue(plugin: ReactRNPlugin, subQueueId: string | undefined) {
+  const info: PrefetchQueueInfo = { mode: 'normal', subQueueId };
+  if (!(await waitForPrimedPrefetch(plugin, info, 20_000)) || readGates().blocked) return;
+  // No screen type is the finished screen — or a queue RemNote is still loading. Asked twice.
+  if ((await plugin.queue.getCurrentQueueScreenType()) !== undefined) return;
+  await new Promise((r) => setTimeout(r, 1000));
+  if ((await plugin.queue.getCurrentQueueScreenType()) !== undefined) return;
+  rescueEmptyQueueStart(plugin, info, emptyQueueProbe);
+}
 
 /**
  * Confirms (or refutes) that the item returned by the PREVIOUS GetNextCard call

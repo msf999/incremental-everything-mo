@@ -230,7 +230,7 @@ export const FORK_FEATURES = {
       fork's own queue widgets (registerForkWidgets below) are registered in it too, and its
       phone bar (card_info_bar_light) is denied with cardSurface. */
   superLightMode: false,
-  /** "Toggle Text to Speech" (upstream v1.0.261, Opt+Shift+T): RemNote's own Text to Speech
+  /** "Toggle Text to Speech" (upstream v1.0.262, Opt+Shift+T): RemNote's own Text to Speech
       powerup on the card on screen or the selected Rems. RemNote has it as /tts in the editor. */
   textToSpeechToggle: false,
   /** Which Incremental Rems a document's queue covers. Upstream's Light Mode (v1.0.295) reads a
