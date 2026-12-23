@@ -29,6 +29,7 @@ import {
   currentHostDocumentIdKey,
   queueSlotSwapKey, // FORK (Deviation 16)
   QueueSlotSwap,
+  queueSlotOnScreenKey, // FORK (2026-12-23)
   incremReviewStartTimeKey, // FORK (2026-10-11)
   queueLeftAfterReviewKey, // FORK (2026-11-14)
   QueueLeftAfterReview,
@@ -46,6 +47,7 @@ import { FORK_FEATURES } from '../lib/fork_gates';
 import { useIESettingOptional } from '../lib/settings';
 import { mobileExperiment } from '../lib/mobile_experiments'; // MOBILE-EXPERIMENT
 import { keepFocusWithRemNote } from '../lib/keep_focus_with_remnote'; // FORK (2026-10-11)
+import { remInSlot, slotOf } from '../lib/queue_swap'; // FORK (2026-12-23)
 // FORK (2026-11-14): fallback values for RemNote's --rn-clr-* variables, which never reach a
 // plugin frame on iOS (as in queue_info_bar and answer_buttons) — the queue body's text
 // would be black in dark mode. Zero specificity, so desktop is unchanged — but for the one
@@ -75,21 +77,17 @@ export function QueueComponent() {
     []
   );
 
-  // FORK (Deviation 16, 2026-10-10): the 🔄 "another item" swap. RemNote keeps its own
-  // rem for this slot (ctx.remId); when a swap names this slot, the widget shows the
-  // swapped-in rem instead, and everything below keys on `remId` — the rem on screen.
+  // FORK (Deviation 16, 2026-10-10): Another (lib/queue_swap.ts). RemNote keeps its own
+  // rem for this slot (ctx.remId); when Another has put a different one there, the widget
+  // shows that instead, and everything below keys on `remId` — the rem on screen.
   // `remId` stays undefined until the swap key has loaded (null = no swap), so a
   // swapped slot revisited with Previous never flashes the set-aside rem first.
   const slotSwap = useTrackerPlugin(
     async (rp) => (await rp.storage.getSession<QueueSlotSwap | null>(queueSlotSwapKey)) ?? null,
     []
   );
-  const remId =
-    slotSwap === undefined
-      ? undefined
-      : ctx?.remId && slotSwap?.slotRemId === ctx.remId && slotSwap.showRemId
-        ? slotSwap.showRemId
-        : ctx?.remId;
+  const remId = ctx && slotSwap !== undefined ? remInSlot(ctx, slotSwap) : undefined;
+  const slot = ctx && slotOf(ctx); // FORK (2026-12-23)
 
   // FORK (2026-08-14, bug-hunt #18): guards the auto-advance effects below so at
   // most one of them can remove a card. Reset per item, since a fresh queue item
@@ -294,6 +292,12 @@ export function QueueComponent() {
     if (!remId || !FORK_FEATURES.corpusTools) return;
     plugin.storage.setSession(queueIncRemShownKey, { remId, at: Date.now() });
   }, [remId, plugin]);
+
+  // FORK (2026-12-23, Deviation 16): which slot this is, for Another. Ahead of the Rem's name in the
+  // effect below, so that whoever sees the name finds the slot.
+  useEffect(() => {
+    if (slot && remId) void plugin.storage.setSession(queueSlotOnScreenKey, { slot, remId });
+  }, [slot, remId, plugin]);
 
   useEffect(() => {
     // The identity of the incremental item in the queue is `remId`: RemNote's own rem

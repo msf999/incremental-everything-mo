@@ -32,7 +32,6 @@ import {
   queueSlotSwapKey, // FORK (2026-10-11, Deviation 16)
   queueSwapRequestKey, // FORK (2026-10-11, Deviation 16)
   currentIncRemKey, // FORK (2026-10-11)
-  QueueSlotSwap, // FORK (2026-10-11)
   queueHeldCandidateKey, // FORK (2026-10-11)
   queueReviewedInSessionKey, // FORK (2026-11-14)
   queueLeftAfterReviewKey, // FORK (2026-11-15)
@@ -1199,10 +1198,9 @@ export function registerQueueEnterListener(
       // FORK (2026-10-11, review, reproduced live): runQueueEnter empties the session's seen
       // list, but this session has already shown items, and none of them may be served again
       // (Deviation 15's restart residue): every one in the list as it stood, the one on screen
-      // now, the one RemNote holds for its next slot, and both rems of a 🔄 swap (which
-      // survives the restart). Reproduced: after a restart the held item came twice in a row,
-      // an item shown before the restart came back, and the set-aside rem of a swap came back
-      // showing the swapped-in rem, already reviewed.
+      // now, and the one RemNote holds for its next slot. Reproduced: after a restart the held
+      // item came twice in a row, and an item shown before the restart came back. (What Another
+      // set aside is not in the list and may come back; lib/queue_prefetch.ts, setAside.)
       // (10297b3 sync) All of them are read BEFORE queue entry re-runs and handed to it, because
       // upstream now primes the prefetch mid-handler — see restoreShown on runQueueEnter. None
       // of these keys is written by runQueueEnter itself.
@@ -1217,9 +1215,6 @@ export function registerQueueEnterListener(
           const onScreen = await plugin.storage.getSession<RemId>(currentIncRemKey);
           if (onScreen) shown.push(onScreen);
         }
-        const swap = await plugin.storage.getSession<QueueSlotSwap | null>(queueSlotSwapKey);
-        if (swap?.slotRemId) shown.push(swap.slotRemId);
-        if (swap?.showRemId) shown.push(swap.showRemId);
       }
       // FORK (2026-11-15, R-038, reproduced live): the document's queue, not the whole knowledge
       // base. With `subQueueId: undefined` a page reload or plugin restart inside a document's

@@ -222,7 +222,7 @@ import {
 } from '../lib/priority_bands';
 import { CARD_PRIORITY_CODE } from '../lib/card_priority/types';
 import { batchPriorityTargetRemIdsKey, titleCaseAcronymsId, remnoteEnvironmentId } from '../lib/consts';
-import { requestAnotherIncRem } from '../lib/queue_swap'; // FORK (Deviation 16)
+import { requestAnotherIncRem, NO_OTHER_ITEM_MESSAGE, ANOTHER_TIMEOUT_MESSAGE } from '../lib/queue_swap'; // FORK (Deviation 16)
 import { describeTogglePlan, resolveTogglePlan } from '../lib/toggle_incremental'; // FORK (2026-10-10)
 import type { QueueCommandTarget } from '../lib/queue_target'; // FORK (2026-10-10)
 // FORK (10297b3 sync): upstream's Next and Dismiss bodies became background review jobs
@@ -3980,7 +3980,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
     id: 'another-inc-item',
     name: 'Another Item in Queue',
     description:
-      'Set the current Incremental Rem aside for this session and show a different due one in its place — no review, no reschedule.',
+      'Draw a different due Incremental Rem from a new shuffle and show it in place of this one, which goes back in — no review, no reschedule.',
     keyboardShortcut: 'opt+r',
     action: async () => runQueueActionOnce(async () => {
       const url = await plugin.window.getURL();
@@ -4006,8 +4006,9 @@ export async function registerCommands(plugin: ReactRNPlugin) {
         return;
       }
       const result = await requestAnotherIncRem(plugin, rem._id);
-      if (result.outcome === 'none') await plugin.app.toast('No other Incremental Rem is due right now.');
-      else if (result.outcome === 'timeout') await plugin.app.toast('Could not fetch another item — please try again.');
+      if (result.outcome === 'none') await plugin.app.toast(NO_OTHER_ITEM_MESSAGE);
+      else if (result.outcome === 'timeout') await plugin.app.toast(ANOTHER_TIMEOUT_MESSAGE);
+      else if (result.outcome === 'next') await waitForNextQueueItem(rem._id); // the queue moved on
     }),
   });
 

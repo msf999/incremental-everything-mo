@@ -46,6 +46,7 @@ import { CARD_INFO_BAR_LIGHT_WIDGET } from '../lib/card_info_bar_dock';
 // Registered once globally — safe because all selectors are highly specific to the
 // incremental-everything plugin iframe and do not affect regular flashcard layout.
 import { recordQueueEvent } from '../lib/queue_diagnostics'; // FORK (2026-11-14)
+import { newSlotId } from '../lib/queue_swap'; // FORK (2026-12-23)
 
 const QUEUE_LAYOUT_FIX_CSS = `
   .rn-queue:has(${pluginIframeSelector}[src*="widgetName=queue&"]) {
@@ -652,6 +653,7 @@ export function registerCallbacks(plugin: ReactRNPlugin, opts?: { superLight?: b
           // its own, which is guaranteed wrong here (Deviation 1) and makes the item
           // be dropped. Never accept upstream's literal back.
           pluginId: plugin.manifest?.id || plugin.id || forkPluginId,
+          ieSlot: newSlotId(), // FORK (2026-12-23, Deviation 16): see lib/queue_swap.ts
         },
         'inject'
       );

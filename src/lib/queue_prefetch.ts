@@ -13,6 +13,8 @@ import {
 import { urgentPriorityLimit } from './consts'; // FORK (Deviation 9)
 import { queueLeftAfterReviewKey, QueueLeftAfterReview, queueReviewedInSessionKey } from './consts'; // FORK (2026-11-14)
 import { queueSwapRequestKey, queueSlotSwapKey, incremReviewStartTimeKey, QueueSwapRequest, QueueSlotSwap } from './consts'; // FORK (Deviation 16)
+import { queueSlotOnScreenKey, QueueSlotOnScreen } from './consts'; // FORK (2026-12-23)
+import { orderForAnother } from './queue_swap'; // FORK (2026-12-23)
 import { queueRepeatSkippedKey } from './consts'; // FORK (2026-11-14)
 import { queueStaleSkippedKey, QueueStaleSkipped } from './consts'; // FORK (2026-12-07)
 import { getIESetting } from './settings';
@@ -135,7 +137,7 @@ const HELD_GRACE_MS = 3000;
 type PrefetchState = {
   /** `${mode}|${subQueueId}` the buffer was built for; null when never built. */
   buildKey: string | null;
-  /** FORK (Deviation 16): the info the current buffer was built for, for swap refills. */
+  /** FORK (Deviation 16): the queue the current buffer was built for, for Another and its refills. */
   info: PrefetchQueueInfo | null;
   /** Verified candidates, best-first. */
   buffer: SlimIncRem[];
@@ -160,8 +162,8 @@ type PrefetchState = {
   cleanExhausted: boolean;
   /**
    * Due, in scope and not yet served. Upstream showed this number in the queue counter; the
-   * fork shows `stillDue` instead (below) and keeps this one for its own bookkeeping — the
-   * 🔄 swap asks it whether anything is left to verify.
+   * fork shows `stillDue` instead (below) and keeps this one for its own bookkeeping: whether
+   * a build could still find something to serve (refillNowIfDry, keepLookingForCandidate).
    */
   dueCount: number;
   /**
@@ -288,6 +290,13 @@ let reviewedThisSession = new Set<RemId>();
  * the one of the cache it read when it started. Null until the cache has been written once.
  */
 let latestSlim: SlimIncRem[] | null = null;
+/**
+ * FORK (2026-12-23, owner request): what Another set aside in this visit to the queue and has not come
+ * back yet, oldest first. Such an item is not `seen`: it can be drawn again (orderForAnother), and the
+ * queue's own slots bring it once everything else has been shown. Mirrors `aside` in queueSlotSwapKey,
+ * which is emptied when a queue is entered or left and outlives a plugin restart.
+ */
+let setAside: RemId[] = [];
 /** FORK (2026-11-14): the rem of the last 'displayed' line in the queue's event record. */
 let lastDisplayedRecorded: RemId | null = null;
 /** A review mark older than this was not written just now (the first tracker run after a restart). */
@@ -492,13 +501,10 @@ function releaseHeld() {
 
 /**
  * FORK (2026-11-15, review): the oldest held candidate, before its grace period is over —
- * for the two moments at which waiting would cost more than it protects:
- *  - RemNote has no flashcards left and nothing else can be served: answering "nothing"
- *    would end the session with a due Incremental Rem never shown. Should the verdict that
- *    held it have been wrong (it IS on screen), it comes back once after its review and the
- *    queue widget's repeat check moves on by itself;
- *  - a 🔄 swap: the rem on screen has just been consumed by the swap, so a held rem is by
- *    definition not the one on screen.
+ * for the moment at which waiting would cost more than it protects: RemNote has no flashcards
+ * left and nothing else can be served, and answering "nothing" would end the session with a due
+ * Incremental Rem never shown. Should the verdict that held it have been wrong (it IS on screen),
+ * it comes back once after its review and the queue widget's repeat check moves on by itself.
  */
 function takeHeldEarly(): SlimIncRem | undefined {
   while (state.held.length > 0) {
@@ -576,33 +582,13 @@ export function pendingWasDisplayed(): boolean {
   return !!state.pending && state.seen.has(state.pending.remId);
 }
 
-/**
- * FORK (Deviation 16, 2026-10-10): the 🔄 "another item" swap. Pops the next unseen
- * verified candidate WITHOUT touching `pending` (RemNote's lookahead for the next
- * slot stays what it is) and burns it immediately — the widgets display it at once,
- * in the slot RemNote is currently showing. Counts drop as for a served item and a
- * refill is scheduled. Returns null when nothing else is due.
- */
-export function takeCandidateForSwap(plugin: ReactRNPlugin): SlimIncRem | null {
-  if (!state.ready) return null;
-  releaseHeld(); // FORK (2026-11-14)
-  const takeUnseen = (list: SlimIncRem[]) => takeUnseenFrom(list) ?? null;
-  // Spoiler protection's rule, as in takePrefetchedCandidate: a held-back IncRem is
-  // only served once no unspoiled candidate is left.
-  const next =
-    takeUnseen(state.buffer) ??
-    takeHeldEarly() ?? // FORK (2026-11-15): a held rem is not the one on screen — see takeHeldEarly
-    (state.cleanExhausted ? takeUnseen(state.deferredBuffer) : null);
-  if (!next) return null;
-  burn(plugin, next.remId);
-  if (state.dueCount > 0) state.dueCount--;
-  // FORK (2026-11-15, R-039): a run of 🔄 presses can empty the buffer too.
-  if (state.info && !refillNowIfDry(plugin, state.info)) scheduleQueuePrefetchRefill(plugin, state.info);
-  return next;
-}
-
 function burn(plugin: ReactRNPlugin, remId: RemId) {
   state.seen.add(remId);
+  setAside = setAside.filter((id) => id !== remId); // FORK (2026-12-23): it came back
+  writeSeen(plugin);
+}
+
+function writeSeen(plugin: ReactRNPlugin) {
   void plugin.storage
     .setSession(seenRemInSessionKey, Array.from(state.seen))
     .catch((e) => console.error('[prefetch] seen write-through failed:', e));
@@ -677,10 +663,8 @@ function noteIncRemDisplayed(plugin: ReactRNPlugin, remId: RemId) {
  * FORK (2026-10-11, review, reproduced live): mark rems as seen that were on screen in this
  * session before the plugin restarted. The activation bootstrap re-runs queue entry, which
  * empties the seen list and rebuilds the buffers (Deviation 15's re-activation residue), so
- * such a rem could be served once more. That residue became visible with a 🔄 swap, which now
- * survives the restart: the set-aside rem was served again, and the surviving swap showed the
- * swapped-in rem in its place, already reviewed. Takes each rem out of the buffers and counts
- * as noteIncRemDisplayed does, and burns it even when no buffer holds it.
+ * such a rem could be served once more. Takes each rem out of the buffers and counts as
+ * noteIncRemDisplayed does, and burns it even when no buffer holds it.
  */
 export function markShownThisSession(plugin: ReactRNPlugin, remIds: RemId[]) {
   for (const remId of remIds) {
@@ -980,6 +964,82 @@ async function verifyCandidate(
 }
 
 /**
+ * FORK (2026-12-07): the cache entries of the candidates reviewed elsewhere take what their Rems
+ * say, so the next build passes over them and the counter stops counting them (tracker (a)
+ * recounts on the write). Whatever the session does meanwhile: this is data.
+ */
+async function correctStale(plugin: ReactRNPlugin, stale: Map<RemId, IncrementalRem>) {
+  if (stale.size === 0) return;
+  for (const remId of stale.keys()) recordQueueEvent('stale:dropped', remId);
+  console.log(`[prefetch] ${stale.size} candidate(s) no longer due by their own data (reviewed elsewhere) — not served:`, Array.from(stale.keys()));
+  await applyIncRemCacheChanges(plugin, stale).catch((e) =>
+    console.error('[prefetch] could not correct the cache for items reviewed elsewhere:', e)
+  );
+}
+
+/**
+ * FORK (Deviation 16; a new shuffle since 2026-12-23): what Another shows next — the first of a new
+ * shuffle of everything due in this queue (orderForAnother) that its own data confirms. Not the item
+ * on screen, not the one RemNote holds for its next slot, and nothing this visit has shown already,
+ * except what was set aside. Null when there is nothing.
+ */
+async function drawAnother(
+  plugin: ReactRNPlugin,
+  info: PrefetchQueueInfo,
+  onScreen: RemId,
+  until: number
+): Promise<SlimIncRem | null> {
+  const [slim, weightK, deferSpoilers] = await Promise.all([
+    latestSlim ?? plugin.storage.getSession<SlimIncRem[]>(allIncrementalRemSlimKey),
+    getWeightSelectionK(plugin),
+    getIESetting(plugin, deferSpoilerIncRemsId),
+  ]);
+  const inOrder = info.mode === 'in-order' && !!state.scopeSet;
+  const place = new Map(inOrder ? Array.from(state.scopeSet!, (id, i): [RemId, number] => [id, i]) : []);
+  const now = Date.now();
+  const due = (slim || []).filter(
+    (x) =>
+      now >= x.nextRepDate &&
+      x.remId !== onScreen &&
+      x.remId !== state.pending?.remId &&
+      !state.seen.has(x.remId) &&
+      (!info.subQueueId || !state.scopeSet || state.scopeSet.has(x.remId))
+  );
+  const sorted = _.sortBy(
+    due,
+    (x) => (inOrder ? place.get(x.remId) ?? Infinity : x.priority),
+    (x) => x.nextRepDate
+  );
+  const order = orderForAnother(sorted, setAside, { inOrder, weightK });
+
+  // As in a build: checked in small windows, and one held back by spoiler protection only when
+  // there is no other.
+  const checkSpoiler = deferSpoilers && info.mode === 'normal';
+  const clozeExtractTagId = checkSpoiler ? await resolveClozeExtractTagId(plugin) : null;
+  const stale = new Map<RemId, IncrementalRem>();
+  let found: SlimIncRem | undefined;
+  let spoiler: SlimIncRem | undefined;
+  for (let i = 0; !found && i < order.length && Date.now() < until; i += BUFFER_TARGET) {
+    const window = order.slice(i, i + BUFFER_TARGET);
+    const verdicts = await Promise.all(
+      window.map((c) => verifyCandidate(plugin, c, checkSpoiler, clozeExtractTagId, stale))
+    );
+    found = window.find((_c, j) => verdicts[j] === 'ok');
+    spoiler = spoiler ?? window.find((_c, j) => verdicts[j] === 'spoiler');
+  }
+  void correctStale(plugin, stale);
+  return found ?? spoiler ?? null;
+}
+
+/** FORK (2026-12-23): out of every list of candidates — it is on screen, or about to be. */
+function dropFromLists(remId: RemId) {
+  state.buffer = state.buffer.filter((c) => c.remId !== remId);
+  state.deferredBuffer = state.deferredBuffer.filter((c) => c.remId !== remId);
+  state.held = state.held.filter((h) => h.rem.remId !== remId);
+  if (state.pending?.remId === remId) state.pending = null;
+}
+
+/**
  * Rebuilds the candidate buffer from scratch: read caches, sort, filter, run the
  * priority-weighted lottery, then verify the top candidates in parallel.
  *
@@ -1073,6 +1133,7 @@ export async function buildQueuePrefetch(
     const filtered = sorted.filter((x) => {
       if (info.subQueueId && scopeSet && !scopeSet.has(x.remId)) return false;
       if (excluded.has(x.remId)) return false;
+      if (setAside.includes(x.remId)) return false; // FORK (2026-12-23): added last, below
       return now >= x.nextRepDate;
     });
 
@@ -1080,6 +1141,11 @@ export async function buildQueuePrefetch(
     // the lottery must not touch it — same carve-out as before.
     if (info.mode !== 'in-order') {
       applyPriorityWeightedLottery(filtered, sortingRandomness, weightK);
+    }
+    // FORK (2026-12-23, owner request): what Another set aside comes after everything else.
+    for (const id of setAside) {
+      const x = sorted.find((s) => s.remId === id);
+      if (x && now >= x.nextRepDate && !excluded.has(id)) filtered.push(x);
     }
 
     // Spoiler protection applies to the normal queue only. In practice-all and
@@ -1125,16 +1191,7 @@ export async function buildQueuePrefetch(
       if (staleStreak) round--; // not a spent round
     }
 
-    // FORK (2026-12-07): the cache entries of the candidates reviewed elsewhere take what
-    // their Rems say, so the next build passes over them and the counter stops counting them
-    // (tracker (a) recounts on the write). Whatever the session does meanwhile: this is data.
-    if (stale.size > 0) {
-      for (const remId of stale.keys()) recordQueueEvent('stale:dropped', remId);
-      console.log(`[prefetch] ${stale.size} candidate(s) no longer due by their own data (reviewed elsewhere) — not served:`, Array.from(stale.keys()));
-      await applyIncRemCacheChanges(plugin, stale).catch((e) =>
-        console.error('[prefetch] could not correct the cache for items reviewed elsewhere:', e)
-      );
-    }
+    await correctStale(plugin, stale); // FORK (2026-12-07)
 
     if (builtForGeneration !== generation) {
       if (VERBOSE_QUEUE_INJECTION) {
@@ -1231,8 +1288,8 @@ export function refillNowIfDry(plugin: ReactRNPlugin, info: PrefetchQueueInfo): 
  * FORK (2026-12-07, review R3): whether a build may still bring a candidate for `info` — something
  * in scope is due that no build has verified yet (`dueCount`). Starts a build when none is running
  * or queued: each build corrects the cache entries of the items reviewed elsewhere that it met, so
- * the next one gets further down the list. For the empty-queue rescue and the 🔄 swap, which used
- * to give up on an empty buffer while such a build was still running.
+ * the next one gets further down the list. For the empty-queue rescue, which used to give up on an
+ * empty buffer while such a build was still running.
  */
 export function keepLookingForCandidate(plugin: ReactRNPlugin, info: PrefetchQueueInfo): boolean {
   if (!isPrefetchReadyFor(info) || state.dueCount <= 0) return false;
@@ -1364,62 +1421,69 @@ export function registerPrefetchTrackers(plugin: ReactRNPlugin) {
     }
   });
 
-  // FORK (Deviation 16, 2026-10-10): the 🔄 "another item" request. The widgets cannot
-  // reach this module's buffer, so they post a request key; this answers it by
-  // serving the next verified candidate into the slot RemNote is currently showing.
-  // `slotRemId` is RemNote's own rem for that slot: if the slot was already swapped,
-  // the request names the rem currently shown, and the slot is read off the
-  // existing override. The request is the ONLY reactive read here — the answer key
-  // is read and written through `plugin.storage`, so answering does not re-run this
+  // FORK (2026-12-23): what this visit has set aside, as stored with the answers below.
+  plugin.track(async (rp) => {
+    setAside = (await rp.storage.getSession<QueueSlotSwap | null>(queueSlotSwapKey))?.aside ?? [];
+  });
+
+  // FORK (Deviation 16, 2026-10-10): Another. The widgets cannot reach this module, so they post a
+  // request key; this answers it (lib/queue_swap.ts). The request is the ONLY reactive read here —
+  // the answer is read and written through `plugin.storage`, so answering does not re-run this
   // tracker; the nonce guard covers a re-run that sees the same request again.
   let lastSwapNonce: string | null = null;
   plugin.track(async (rp) => {
     const req = await rp.storage.getSession<QueueSwapRequest | null>(queueSwapRequestKey);
     if (!req || req.nonce === lastSwapNonce) return;
     lastSwapNonce = req.nonce;
-    const current = await plugin.storage.getSession<QueueSlotSwap | null>(queueSlotSwapKey);
+    const [current, onScreen] = await Promise.all([
+      plugin.storage.getSession<QueueSlotSwap | null>(queueSlotSwapKey),
+      plugin.storage.getSession<QueueSlotOnScreen | null>(queueSlotOnScreenKey),
+    ]);
     // FORK (2026-10-11, review, reproduced live): an answered request stays in session storage,
     // and lastSwapNonce starts empty again when the plugin restarts — so the tracker's first run
-    // after a restart answered the old request once more, replacing the swap on screen (there:
-    // with "none", putting the set-aside item back). The answer carries its request's nonce.
+    // after a restart answered the old request once more, replacing the swap on screen. The answer
+    // carries its request's nonce.
     if (current?.nonce === req.nonce) return;
-    const slotRemId =
-      current && current.showRemId === req.currentRemId ? current.slotRemId : req.currentRemId;
-    // The rem being set aside is on screen: consume it for the session BEFORE taking a
-    // candidate. Normally it already is (served → confirmed → seen), but a rem can reach
-    // the screen without that bookkeeping — the plugin re-activating mid-item resets the
-    // session and rebuilds the buffer with the displayed rem in it, unseen. Without this
-    // it could be "swapped in" for itself (observed in-app 2026-10-10). noteIncRemDisplayed
-    // also takes it out of the buffers and the counts if it is sitting there.
-    noteIncRemDisplayed(plugin, req.currentRemId);
-    for (const id of [req.currentRemId, slotRemId]) {
-      if (!state.seen.has(id)) burn(plugin, id);
+
+    const until = Date.now() + 5000; // the caller waits 6 s
+    while (!state.info && Date.now() < until) await new Promise((r) => setTimeout(r, 100)); // still starting
+    if (!state.info) return;
+    const forGeneration = generation;
+    const remId = req.currentRemId;
+    const next = await drawAnother(plugin, state.info, remId, until);
+    if (forGeneration !== generation) return; // the queue was left or entered anew meanwhile
+    // Nothing to put in this slot, but RemNote holds one more for its next slot: move on to it.
+    const moveOn = !next && !!state.pending && !state.seen.has(state.pending.remId);
+
+    if (next || moveOn) {
+      // The one on screen goes back into the shuffle: still due, and no longer "shown".
+      dropFromLists(remId);
+      state.seen.delete(remId);
+      setAside = [...setAside.filter((id) => id !== remId), remId];
+      state.dueCount++;
     }
-    let next = takeCandidateForSwap(plugin);
-    // The buffer holds only a few verified candidates. Empty while more are due
-    // (dueCount counts eligible, unseen rems) means "not verified yet", not "none":
-    // rebuild and wait for one rather than answer "nothing else due". The caller
-    // waits up to 6 s; this gives the builds 5 s. FORK (2026-12-07, review R3): and keeps
-    // building while items are still due — a build that met only items reviewed elsewhere
-    // ends empty, and the next one gets further (keepLookingForCandidate).
-    if (!next && state.info && state.dueCount > 0) {
-      const info = state.info;
-      void buildQueuePrefetch(plugin, info);
-      const until = Date.now() + 5000;
-      while (!next && Date.now() < until) {
-        await new Promise((r) => setTimeout(r, 100));
-        next = takeCandidateForSwap(plugin);
-        if (!next && !keepLookingForCandidate(plugin, info)) break;
-      }
+    if (next) {
+      dropFromLists(next.remId);
+      burn(plugin, next.remId);
+      if (state.dueCount > 0) state.dueCount--;
+      void plugin.storage.setSession(incremReviewStartTimeKey, Date.now());
+    } else if (moveOn) {
+      writeSeen(plugin);
     }
-    if (next) void plugin.storage.setSession(incremReviewStartTimeKey, Date.now());
+    recordQueueEvent('another', next?.remId ?? null, { aside: remId, moveOn });
+    // The queue's own next items, drawn anew: at once when none is ready (R-039).
+    if (!refillNowIfDry(plugin, state.info)) scheduleQueuePrefetchRefill(plugin, state.info);
+
+    const slot = onScreen?.remId === remId ? onScreen.slot : remId;
     await plugin.storage.setSession(queueSlotSwapKey, {
-      slotRemId,
-      showRemId: next?.remId ?? null,
       nonce: req.nonce,
+      showRemId: next?.remId ?? null,
+      next: moveOn,
+      slots: next ? { ...current?.slots, [slot]: next.remId } : current?.slots ?? {},
+      aside: setAside,
     });
     if (VERBOSE_QUEUE_INJECTION) {
-      console.log(`🔄 swap request for slot ${slotRemId}: ${next ? 'serving ' + next.remId : 'nothing else due'}`);
+      console.log(`🔄 another for ${remId} in slot ${slot}: ${next ? next.remId : moveOn ? 'the next slot' : 'nothing else due'}`);
     }
   });
 

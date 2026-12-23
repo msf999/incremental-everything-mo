@@ -536,14 +536,27 @@ export const queueInfoBarHeightKey = 'queue-info-bar-height';
 // FORK (Deviation 9, 2026-10-10): the queue counter's parenthesised figure counts the due
 // IncRems whose priority is BELOW this — the distribution bar's 0-band ("priority 9 and lower").
 export const urgentPriorityLimit = 10;
-// FORK (Deviation 16, 2026-10-10): the 🔄 "another item" swap. A widget posts a request
-// naming the IncRem it is showing; the index widget's prefetch tracker answers by naming
-// the due IncRem that now occupies RemNote's current plugin slot (showRemId null = none
-// available). Both are session keys; the answer doubles as the active override.
+// FORK (Deviation 16, 2026-10-10; a new shuffle since 2026-12-23): Another — a different due
+// Incremental Rem in the queue slot on screen. A widget posts a request naming the one it is
+// showing; the index widget's prefetch tracker answers (lib/queue_swap.ts, lib/queue_prefetch.ts).
 export const queueSwapRequestKey = 'queue-swap-request';
-export const queueSlotSwapKey = 'queue-slot-swap';
 export type QueueSwapRequest = { currentRemId: string; nonce: string };
-export type QueueSlotSwap = { slotRemId: string; showRemId: string | null; nonce: string };
+// The answer, and what this visit to the queue has swapped so far.
+export const queueSlotSwapKey = 'queue-slot-swap';
+export type QueueSlotSwap = {
+  nonce: string;
+  /** What to show now, or null when there is nothing else to put in this slot. */
+  showRemId: string | null;
+  /** With null: RemNote already holds the only other one for its next slot, so move on to it. */
+  next?: boolean;
+  /** The Rem each swapped slot shows, by slot (lib/queue_swap.ts, slotOf). */
+  slots: Record<string, string>;
+  /** What was set aside and has not come back yet, oldest first. */
+  aside: string[];
+};
+// The slot on screen and the Rem it shows, written by the queue widget.
+export const queueSlotOnScreenKey = 'queue-slot-on-screen';
+export type QueueSlotOnScreen = { slot: string; remId: string };
 // FORK (2026-10-11): the Incremental Rem last answered to RemNote's GetNextCard, which RemNote
 // holds for its next slot. Written by callbacks.ts; read only by the activation bootstrap in
 // events.ts, which marks it seen after a plugin restart (queue_prefetch.markShownThisSession).
