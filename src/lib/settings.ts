@@ -1027,6 +1027,7 @@ export const IE_SETTINGS_SCHEMA: Record<IESettingId, SettingSpec> = {
       'priority — its own if it has one, otherwise its document\'s (the same value the queue ' +
       'info bar shows). Clicking it opens the priority editor, but only for an Incremental ' +
       'Rem: under a flashcard the priority belongs to the document, not to the card. ' +
+      'In a window narrower than 800 px it is hidden whatever you choose here. ' +
       '"Only on web" means the browser, "only on mobile" means an iOS/Android device — a ' +
       'phone browser counts as both.',
     options: [
