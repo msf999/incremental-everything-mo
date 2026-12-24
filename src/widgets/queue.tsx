@@ -433,7 +433,7 @@ export function QueueComponent() {
   // that was never in the queue. The answer buttons now detect the same condition
   // (Date.now() < incRemInfo.nextRepDate) and render an 'already processed' state —
   // the item stays visible, showing when it is next due, with a schedule-neutral row
-  // (Previous · Open · Next — CLAUDE.md Deviation 8).
+  // (Previous · Open · Next — DEVIATIONS.md, Deviation 8).
   // The back-nav flag is gone with it. Since 2026-12-07 an item reviewed elsewhere is skipped
   // again when RemNote shows it in its normal course (the effect after the repeat check above),
   // telling lookback mode from Previous by asking RemNote — not by a flag — and with a toast.

@@ -7,7 +7,7 @@
 // SDK's DocumentViewer). On a phone that page throws for a Document ("No QueryClient
 // set", from its Share / Publish popover), and RemNote leaves the overlay empty. M7 draws
 // a Document with RemNote's hierarchy tree instead, which does not use that page.
-// CLAUDE.md Deviation 17 has the rest.
+// DEVIATIONS.md (Deviation 17) has the rest.
 //
 // Seen working on the owner's iPhone: M1, M2 and M7 (RemNote-IOS 1.30.2, 2026-11-21), M8's
 // hidden page header and tab bar (2026-12-23). The phone test's own tools — the ≡ plain-text

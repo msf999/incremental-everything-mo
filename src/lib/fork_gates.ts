@@ -9,7 +9,7 @@
 // silently drop any id on the deny-list assembled below from FORK_FEATURES.
 // The registrations themselves stay upstream's (menus.ts is byte-identical to
 // upstream; commands.ts and widgets.ts carry fork edits of their own — see
-// CLAUDE.md's conflict map), so the deny-list never forces an edit there;
+// DEVIATIONS.md's conflict map), so the deny-list never forces an edit there;
 // re-enabling a whole subsystem is flipping one boolean here.
 //
 // HARD RULES (see the fork's maintenance notes, Deviation 13, and the traps recorded

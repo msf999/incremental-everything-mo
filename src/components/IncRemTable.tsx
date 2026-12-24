@@ -3,7 +3,7 @@ import { IncrementalRem } from '../lib/incremental_rem';
 import { ActionItemType } from '../lib/incremental_rem/types';
 import { IncRemRow, IncRemRowData } from './IncRemRow';
 // FORK (2026-11-24, owner request): the properties of each row, editable in place, and the
-// Rotation filter and sort — all in components/IncRemProperties.tsx (CLAUDE.md, Deviation 20).
+// Rotation filter and sort — all in components/IncRemProperties.tsx (DEVIATIONS.md, Deviation 20).
 import type { RotationRule } from '../lib/rotation';
 import {
   compareRotation,
