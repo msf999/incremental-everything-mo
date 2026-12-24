@@ -104,7 +104,7 @@ export function IncRemFacts() {
   const priorityTitle = priorityUnreadable
     ? 'This Rem’s priority could not be read.'
     : `Priority ${incRem.priority} (0 = most important)` +
-      (rank != null ? ` — ${rank}% of the Incremental Rems are at least as important.` : '.');
+      (rank != null ? ` — it stands at ${rank}% among the Incremental Rems (0% = the most important end).` : '.');
 
   // --- rotation ---------------------------------------------------------------
   const rule = parseRotation(incRem.rotation, { weekend });

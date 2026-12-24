@@ -119,6 +119,27 @@ export function priorityRampGradient(direction = 'to right'): string {
 
 
 /**
+ * FORK (2026-12-24): how many items of a list are more important than one of them (a lower
+ * priority number), share its priority (itself included), and are less important. Null if the
+ * item isn't in the list.
+ */
+export function countByImportance<T extends { priority: number; remId: string }>(
+  allItems: T[] | null | undefined,
+  currentRemId: RemId
+): { more: number; same: number; less: number } | null {
+  const current = allItems?.find((x) => x.remId === currentRemId);
+  if (!allItems || !current) return null;
+
+  let more = 0;
+  let same = 0;
+  for (const item of allItems) {
+    if (item.priority < current.priority) more++;
+    else if (item.priority === current.priority) same++;
+  }
+  return { more, same, less: allItems.length - more - same };
+}
+
+/**
  * Calculates the percentile rank of an item's priority within a list.
  * Generic function that works with any type that has priority and remId properties.
  * @param allItems The list of items to rank against.
@@ -129,26 +150,20 @@ export function calculateRelativePercentile<T extends { priority: number; remId:
   allItems: T[],
   currentRemId: RemId
 ): number | null {
-  if (!allItems || allItems.length === 0) {
+  // FORK (2026-10-11 and 2026-12-24, owner decisions): one rank per priority — the MIDDLE of the
+  // places its items take up, as the colour map ranks a priority (unified_percentile.ts), so the
+  // written number and the colour agree. Upstream sorts by priority and takes the item's index, so
+  // items that share a priority were ranked by their order in the cache, and a review moves an item
+  // to the end of it: on the test account the same P5 item read 1.5% before a review and 65.4%
+  // after (1,058 of 1,628 Incremental Rems were at P5, 8 above it: places 9 to 1,066, so 33%). From
+  // 2026-10-11 to 2026-12-24 every one of them read the last of those places, 65.5%.
+  const counts = countByImportance(allItems, currentRemId);
+  if (!counts) {
     return null;
   }
 
-  // FORK (2026-10-11, owner decision): one rank per priority — the share of items at least as
-  // important as this one (priority number ≤ its own), which is what the queue chip's tooltip
-  // says the number means. Upstream sorted by priority and took the item's index, so items that
-  // share a priority were ranked by their order in the cache, and a review moves an item to the
-  // end of it: on the test account the same P5 item read 1.5% before a review and 65.4% after
-  // (1,058 of 1,628 Incremental Rems were at P5, so any of them could show 0.6%–65.5%).
-  const current = allItems.find((x) => x.remId === currentRemId);
-  if (!current) {
-    return null;
-  }
-
-  let atLeastAsImportant = 0;
-  for (const item of allItems) {
-    if (item.priority <= current.priority) atLeastAsImportant++;
-  }
-  const percentile = (atLeastAsImportant / allItems.length) * 100;
+  const place = counts.more + (counts.same + 1) / 2;
+  const percentile = (place / allItems.length) * 100;
   return Math.round(percentile * 10) / 10;
 }
 
@@ -320,9 +335,9 @@ export function computeWeightedShieldBreakdown<T extends { priority: number; rem
  */
 export function calculateAllPercentiles<T extends { priority: number; remId: string }>(
   items: T[],
-  // FORK (2026-10-11): `sharedTies` gives every item of one priority the same rank — the share at
-  // least as important, as calculateRelativePercentile now does (the queue's Doc rank uses it).
-  // Off by default: the KB priority graph bins these ranks in 5 % steps and relies on ties
+  // FORK (2026-10-11): `sharedTies` gives every item of one priority the same rank — the middle of
+  // their places since 2026-12-24, as calculateRelativePercentile does (the queue's Doc rank uses
+  // it). Off by default: the KB priority graph bins these ranks in 5 % steps and relies on ties
   // spreading across the bins.
   options?: { sharedTies?: boolean }
 ): Record<string, number> {
@@ -338,7 +353,7 @@ export function calculateAllPercentiles<T extends { priority: number; remId: str
     while (start < sortedItems.length) {
       let end = start;
       while (end + 1 < sortedItems.length && sortedItems[end + 1].priority === sortedItems[start].priority) end++;
-      const shared = Math.round(((end + 1) / sortedItems.length) * 100);
+      const shared = Math.round((((start + end) / 2 + 1) / sortedItems.length) * 100);
       for (let k = start; k <= end; k++) percentiles[sortedItems[k].remId] = shared;
       start = end + 1;
     }

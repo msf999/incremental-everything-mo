@@ -30,7 +30,7 @@ import {
 import { getQueuePriorityBadgeStyle, QUEUE_PRIORITY_NEUTRAL_COLOR } from '../components/QueueDistribution';
 import { IncrementalRem } from '../lib/incremental_rem';
 import { resolveQueuePriority } from '../lib/queue_priority_source';
-import { calculateRelativePercentile } from '../lib/utils';
+import { calculateRelativePercentile, countByImportance } from '../lib/utils';
 // 10297b3 sync: upstream's plugin-wide colour map, its hover-hint layer, and its
 // cluster-aware "card on screen" (the sibling shown, not the cluster's anchor card).
 import { priorityColor, usePriorityColorScale } from '../components/priorityColor';
@@ -171,11 +171,11 @@ function QueuePriorityChip() {
   // then shows the bare number and is coloured by the value itself.
   // FORK (#13): an unreadable priority has no meaningful rank — the number is a
   // placeholder, so ranking it would dress a guess up as a measurement.
-  const percentile = resolved.sourceRemId && !resolved.unreadable
-    ? calculateRelativePercentile(allIncRems, resolved.sourceRemId)
-    : null;
-  // The written percentage stays the fork's shared rank (below); only the COLOUR follows the
-  // map, with the rank — then the bare value — as the fallback until a map exists.
+  const rankedRemId = resolved.unreadable ? null : resolved.sourceRemId;
+  const percentile = rankedRemId ? calculateRelativePercentile(allIncRems, rankedRemId) : null;
+  const counts = rankedRemId ? countByImportance(allIncRems, rankedRemId) : null;
+  // The COLOUR follows the map: the same place, as counted when the plugin started. The rank —
+  // then the bare value — is the fallback until a map exists.
   const color = priorityColor(colorScale, resolved.priority, percentile);
   const doc = resolved.sourceRemId ? docPercentile?.[resolved.sourceRemId] ?? null : null;
 
@@ -204,18 +204,17 @@ function QueuePriorityChip() {
         'preserved review history recorded.'
     );
   }
-  if (percentile !== null) {
+  if (percentile !== null && counts) {
+    const n = (count: number) => count.toLocaleString();
     lines.push(
       '',
-      // FORK (2026-08-14, bug-hunt #32): the derived clause used to read
-      // "sits in the least-important {100-p}%", which inverts the meaning — a
-      // percentile of 2 means 2nd-most-important of 100, i.e. the MOST-important
-      // 2%, not the least-important 98%.
-      `${percentile}% KB — this is a RANK, not a share: ${percentile}% of the ` +
-        'Incremental Rems in your knowledge base are at least as important as this one ' +
-        '(a lower priority number means more important), so it is more important than ' +
-        `the other ${Math.round((100 - percentile) * 10) / 10}%. Ranked against ` +
-        'every Incremental Rem, not only the ones due today.'
+      // FORK (2026-12-24, owner decision): the middle of the items that share the priority, so the
+      // text gives the counts the figure comes from. (2026-08-14, bug-hunt #32: a small figure is
+      // the MOST important end — a derived clause here once said the opposite.)
+      `${percentile}% KB — where this priority stands among all ${n(allIncRems.length)} Incremental Rems ` +
+        'of your knowledge base, due or not: 0% is the most important end, 100% the least.',
+      `More important: ${n(counts.more)}. Same priority: ${n(counts.same)}. Less important: ${n(counts.less)}. ` +
+        'Items with the same priority share one place, the middle of their group.'
     );
     if (doc !== null && doc !== undefined) {
       lines.push(`${doc}% Doc — the same rank within this queue session's scope.`);
