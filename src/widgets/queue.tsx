@@ -68,7 +68,8 @@ const M1_CONTAINER_STYLE = mobileExperiment('inlineLayout')
 
 export function QueueComponent() {
   const plugin = usePlugin();
-  const [viewMode, setViewMode] = useState<ViewMode | undefined>(undefined);
+  // FORK (2026-12-25): the view picked with the card's own buttons, and for which Rem (`viewMode`, below).
+  const [pickedView, setPickedView] = useState<{ remId: string; mode: ViewMode } | undefined>(undefined);
   const [sourceDocName, setSourceDocName] = useState<string | undefined>();
   const [showSpark, setShowSpark] = useState(false);
 
@@ -195,14 +196,14 @@ export function QueueComponent() {
         remId: result?.rem?._id,
         hasExtract: !!(result as any)?.extract,
       });
-      return result;
+      // FORK (2026-12-25): whose answer this is. After Another the old one stands until the new one is here.
+      return result && { ...result, shownRemId: remId };
     },
     [remId]
   );
 
-  // Optional form on purpose: the effect that turns this into `viewMode` runs
-  // once and never revisits (it bails on `viewMode !== undefined`), so seeing the
-  // default during the loading frame would lock in the wrong view.
+  // Optional form on purpose: the item is not drawn before the setting is known (`viewMode`,
+  // below); the default, seen during the loading frame, could draw it in the wrong view.
   const isolatedMode = useIESettingOptional(isolatedQueueModeId);
   const isolatedDefaultForHighlight = isolatedMode === 'highlights' || isolatedMode === 'both';
   const isolatedDefaultForRem = isolatedMode === 'rems' || isolatedMode === 'both';
@@ -438,11 +439,8 @@ export function QueueComponent() {
   // again when RemNote shows it in its normal course (the effect after the repeat check above),
   // telling lookback mode from Previous by asking RemNote — not by a flag — and with a toast.
 
-  // Reset view mode when switching to a new rem.
-  // The default view mode is computed once `remAndType` and the user setting
-  // have resolved, in the effect below — so we clear it here.
+  // FORK (2026-12-25): upstream resets its view mode here as well; ours is not a state (`viewMode`, below).
   useEffect(() => {
-    setViewMode(undefined);
     setSourceDocName(undefined);
   }, [remId]);
 
@@ -466,19 +464,25 @@ export function QueueComponent() {
   const isRemType = remAndType?.type === 'rem';
   const supportsIsolated = isHighlightType || isRemType;
 
-  // Initialize viewMode once we know the item type and the setting has loaded.
-  useEffect(() => {
-    if (viewMode !== undefined) return;
-    if (!remAndType || isolatedMode === undefined) return;
-    if (!supportsIsolated) {
-      setViewMode('context');
-      return;
-    }
-    const defaultIsolated = isHighlightType
-      ? isolatedDefaultForHighlight
-      : isolatedDefaultForRem;
-    setViewMode(defaultIsolated ? 'isolated' : 'context');
-  }, [viewMode, remAndType, isolatedMode, supportsIsolated, isHighlightType, isolatedDefaultForHighlight, isolatedDefaultForRem]);
+  // FORK (2026-12-25, both reproduced live): worked out while drawing, from the item that is drawn.
+  // Upstream keeps the view in a state that an effect fills one render after the item is known:
+  //  - For that one render the branches below drew the Rem's own view, and RemNote's document, once
+  //    asked for, stays on the page when its component goes before RemNote has answered
+  //    (MIN_OVERLAY_LIFETIME_MS in ExtractViewer.tsx). It lay on top of the card of every highlight.
+  //  - After Another the effect ran while the type known was still that of the item set aside, so a
+  //    highlight came up in the full view and a plain Rem in the card.
+  // Undefined: not known yet, and nothing is drawn.
+  const viewMode: ViewMode | undefined =
+    !remAndType || (supportsIsolated && isolatedMode === undefined)
+      ? undefined
+      : pickedView?.remId === remAndType.shownRemId
+      ? pickedView.mode
+      : supportsIsolated && (isHighlightType ? isolatedDefaultForHighlight : isolatedDefaultForRem)
+      ? 'isolated'
+      : 'context';
+  const setViewMode = (mode: ViewMode) => {
+    if (remAndType) setPickedView({ remId: remAndType.shownRemId, mode });
+  };
 
   const shouldShowIsolated = viewMode === 'isolated' && supportsIsolated;
   // FORK (2026-10-11): the "← Back to isolated view" button is off (FORK_FEATURES).
@@ -624,7 +628,7 @@ export function QueueComponent() {
             </button>
           </div>
         )}
-        {!remAndType ? null : shouldShowIsolated && isolatedRem ? (
+        {!remAndType || viewMode === undefined ? null : shouldShowIsolated && isolatedRem ? (
           <IsolatedCardViewer
             rem={isolatedRem}
             plugin={plugin}
