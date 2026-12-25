@@ -10,6 +10,7 @@
  */
 import type { PluginRem, RNPlugin } from '@remnote/plugin-sdk';
 import { determineIncRemType } from './incRemHelpers';
+import { isQueuePage } from './queue_url';
 
 /** RemNote answers `openRem` before it has worked out where the Rem lives and gone there. */
 const LEAVE_LIMIT_MS = 5000;
@@ -24,7 +25,7 @@ export async function openFromQueue(plugin: RNPlugin, rem: PluginRem, limitMs = 
     else await plugin.window.openRem(rem);
     const until = Date.now() + limitMs;
     do {
-      if (!(await plugin.window.getURL())?.includes('/flashcards')) return true;
+      if (!isQueuePage(await plugin.window.getURL())) return true;
       await new Promise((resolve) => setTimeout(resolve, 100));
     } while (Date.now() < until);
     console.warn('[OpenFromQueue] RemNote is still in the queue', rem._id);

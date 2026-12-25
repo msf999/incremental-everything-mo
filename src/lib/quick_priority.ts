@@ -12,6 +12,7 @@ import { showMessageDialog } from './message_dialog';
 import { PriorityChangeEvent } from './priority_history';
 import { FORK_FEATURES } from './fork_gates'; // FORK (Deviation 13)
 import { NO_PRIORITY_HERE_MESSAGE } from './priority_targets'; // FORK (2026-12-23, R-029)
+import { isQueuePage } from './queue_url'; // FORK (2026-12-26)
 
 // Module-level promise chain used as a mutex for the session-storage append.
 // All concurrent invocations of handleQuickPriorityChange chain onto this
@@ -61,7 +62,7 @@ export async function handleQuickPriorityChange(
     const queueTarget = resolveQueueTarget(plugin, press);
     queueTarget.catch(() => undefined); // only awaited in the queue
     const url = await plugin.window.getURL();
-    const isQueue = url.includes('/flashcards');
+    const isQueue = isQueuePage(url); // FORK (2026-12-26): Learn New too
 
     if (isQueue) {
         const resolution = await queueTarget;

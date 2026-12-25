@@ -62,6 +62,8 @@ export type AnotherIncRemResult =
   /** RemNote held the only other one for its next slot: the queue has moved on to it. */
   | { outcome: 'next' }
   | { outcome: 'none' }
+  /** The queue moved on by itself while another was looked for (2026-12-26): nothing was changed. */
+  | { outcome: 'gone' }
   /** No answer within 6 s: the plugin is still starting. */
   | { outcome: 'timeout' };
 
@@ -85,6 +87,7 @@ export async function requestAnotherIncRem(
         await plugin.queue.removeCurrentCardFromQueue(); // nothing after this runs in the answer row
         return { outcome: 'next' };
       }
+      if (res.gone) return { outcome: 'gone' };
       if (!res.showRemId) return { outcome: 'none' };
       // Do not hand control back until the queue widget is showing the new rem. It
       // writes currentIncRemKey when it renders it, and every queue keyboard command

@@ -41,13 +41,10 @@ describe('the scope of a document', () => {
 
   it('asks for nothing more once its queue has been left', async () => {
     const doc = bigDocument(2000);
-    let askedWhenLeft = -1;
-    const left = () => {
-      if (askedWhenLeft < 0 && doc.asked() >= 100) askedWhenLeft = doc.asked();
-      return askedWhenLeft >= 0;
-    };
-    await buildComprehensiveScope(doc.plugin, 'doc', left);
-    assert.ok(askedWhenLeft >= 100, 'the build had begun');
-    assert.ok(doc.asked() - askedWhenLeft < 100, `asked ${doc.asked() - askedWhenLeft} more Rems after that`);
+    // Left once the hundredth line has been asked about, whether or not the build looks. (2026-12-26: it used to
+    // be left at the build's own first look after that, and the test passed with the inner check deleted.)
+    await buildComprehensiveScope(doc.plugin, 'doc', () => doc.asked() >= 100);
+    assert.ok(doc.asked() >= 100, 'the build had begun');
+    assert.ok(doc.asked() < 200, `asked about ${doc.asked()} lines`);
   });
 });

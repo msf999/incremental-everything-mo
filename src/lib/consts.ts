@@ -549,6 +549,8 @@ export type QueueSlotSwap = {
   showRemId: string | null;
   /** With null: RemNote already holds the only other one for its next slot, so move on to it. */
   next?: boolean;
+  /** With null: the queue had moved on before there was an answer (2026-12-26). */
+  gone?: boolean;
   /** The Rem each swapped slot shows, by slot (lib/queue_swap.ts, slotOf). */
   slots: Record<string, string>;
   /** What was set aside and has not come back yet, oldest first. */
@@ -557,6 +559,10 @@ export type QueueSlotSwap = {
 // The slot on screen and the Rem it shows, written by the queue widget.
 export const queueSlotOnScreenKey = 'queue-slot-on-screen';
 export type QueueSlotOnScreen = { slot: string; remId: string };
+// FORK (2026-12-26): the Rem whose page the queue's view draws for that item — its one source, for an item
+// that is shown as it. Written by the queue widget; read by lib/queue_text_selection.ts.
+export const queueShownDocumentKey = 'queue-shown-document';
+export type QueueShownDocument = { itemId: string; documentId: string };
 // FORK (2026-10-11): the Incremental Rem last answered to RemNote's GetNextCard, which RemNote
 // holds for its next slot. Written by callbacks.ts; read only by the activation bootstrap in
 // events.ts, which marks it seen after a plugin restart (queue_prefetch.markShownThisSession).

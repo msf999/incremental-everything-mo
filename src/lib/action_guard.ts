@@ -22,6 +22,19 @@
 // which is itself racy, and is not worth it for that.
 
 let inFlight = false;
+/** (2026-12-26) The queue's item that the action in flight works on, once it has found it. */
+let actingOn: string | undefined;
+
+/** Said by a queue shortcut inside runQueueActionOnce, as soon as it knows its item. */
+export function noteActionWorksOn(remId: string): void {
+  if (inFlight) actingOn = remId;
+}
+
+/**
+ * The item a shortcut is saving, or has just left: a command that opens something waits for the next one
+ * (lib/queue_item_on_screen.ts, rule 3). Undefined when none is running.
+ */
+export const actionWorksOn = (): string | undefined => (inFlight ? actingOn : undefined);
 
 /**
  * Runs `fn` unless a guarded action is already running in this context.
@@ -42,5 +55,6 @@ export async function runQueueActionOnce<T>(fn: () => Promise<T>): Promise<T | u
     // the context is gone. What must not happen is the flag sticking `true` in a
     // context that survives, e.g. when the action throws.
     inFlight = false;
+    actingOn = undefined;
   }
 }

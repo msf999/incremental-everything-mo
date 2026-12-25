@@ -21,6 +21,7 @@ import { getEffectiveSelection } from './editor_selection';
 import { getIncrementalRemFromRem } from './incremental_rem';
 import { safeRemTextToString } from './pdfUtils';
 import { QueueCommandTarget, resolveQueueCommandTarget } from './queue_target';
+import { isQueuePage } from './queue_url';
 import { forgetWordsSelectedInQueue, wordsSelectedInQueue } from './queue_text_selection';
 
 export type TogglePlan =
@@ -44,7 +45,7 @@ let pendingInQueue: { key: string; at: number } | null = null;
 
 export async function resolveTogglePlan(plugin: ReactRNPlugin): Promise<TogglePlan> {
   const url = (await plugin.window.getURL()) || '';
-  const inQueue = url.includes('/flashcards');
+  const inQueue = isQueuePage(url); // (2026-12-26) Learn New too
 
   // In the queue only the LIVE selection counts. The 30-s selection cache exists for
   // the omnibar, which steals the editor's focus; in the queue it outlives the item it

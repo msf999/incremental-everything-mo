@@ -1,4 +1,4 @@
-import { PluginRem, ReactRNPlugin, RemId } from '@remnote/plugin-sdk';
+import { PluginRem, ReactRNPlugin, RemId, RNPlugin } from '@remnote/plugin-sdk';
 import * as _ from 'remeda';
 import {
   allIncrementalRemKey,
@@ -17,6 +17,7 @@ import { queueSlotOnScreenKey, QueueSlotOnScreen } from './consts'; // FORK (202
 import { orderForAnother } from './queue_swap'; // FORK (2026-12-23)
 import { queueRepeatSkippedKey } from './consts'; // FORK (2026-11-14)
 import { queueStaleSkippedKey, QueueStaleSkipped } from './consts'; // FORK (2026-12-07)
+import { currentSubQueueIdKey } from './consts'; // FORK (2026-12-26)
 import { getIESetting } from './settings';
 import { getIncrementalRemFromRem, IncrementalRem, SlimIncRem } from './incremental_rem';
 import { applyIncRemCacheChanges } from './incremental_rem/cache'; // FORK (2026-12-07)
@@ -31,6 +32,8 @@ import {
 import { recordQueueEvent, formatQueueDiagnostics } from './queue_diagnostics'; // FORK (2026-11-14)
 import { writeQueueCounterCss } from './ui_helpers'; // FORK (2026-11-14)
 import { bumpQueueTurn } from './queue_turn'; // FORK (2026-11-15, review 3 #1)
+import { isQueuePage } from './queue_url'; // FORK (2026-12-26)
+import { queueItemLoadedAt } from './queue_item_on_screen'; // FORK (2026-12-26)
 
 /**
  * Off-critical-path preparation of the next Incremental Rem to inject into the
@@ -393,7 +396,7 @@ async function publishQueueCounter(plugin: ReactRNPlugin) {
   const forGeneration = generation;
   try {
     const url = await plugin.window.getURL();
-    if (forGeneration !== generation || !state.ready || !url.includes('/flashcards')) return;
+    if (forGeneration !== generation || !state.ready || !isQueuePage(url)) return;
     writeQueueCounterCss(plugin, state.stillDue, state.stillDueUrgent);
   } catch (e) {
     console.error('[prefetch] counter write failed:', e);
@@ -1066,10 +1069,11 @@ export async function buildQueuePrefetch(
   try {
     await refreshGates(plugin);
 
-    const [slimRaw, scopeRaw, cardsPerRem, sortingRandomness, weightK, deferSpoilers] =
+    const [slimRaw, scopeRaw, scopeOf, cardsPerRem, sortingRandomness, weightK, deferSpoilers] =
       await Promise.all([
         plugin.storage.getSession<SlimIncRem[]>(allIncrementalRemSlimKey),
         plugin.storage.getSession<RemId[] | null>(currentScopeRemIdsKey),
+        plugin.storage.getSession<RemId | null>(currentSubQueueIdKey), // FORK (2026-12-26)
         getCardsPerRem(plugin),
         getSortingRandomness(plugin),
         getWeightSelectionK(plugin),
@@ -1077,6 +1081,14 @@ export async function buildQueuePrefetch(
       ]);
 
     state.cardsPerRem = cardsPerRem;
+
+    // FORK (2026-12-26): a document's queue waits for its own scope. Upstream filled the time until
+    // QueueEnter has read it — half a minute for a folder of 58,000 Rems — from the whole knowledge base:
+    // the counter showed its figures, and Incremental Rems from outside the document were served and drawn
+    // by Another. Until then this queue has flashcards only and no "+ N"; the entry starts the next build
+    // (`primed`), and with no flashcards the rescue at its end does (register/events.ts). Two ids that
+    // still differ after the entry are RemNote's own doing: the scope the entry read is this queue's.
+    if (info.subQueueId && (!scopeRaw || (scopeOf !== info.subQueueId && !primed))) return;
 
     // Selection reads the slim projection — remId/nextRepDate/priority only —
     // which is roughly a tenth of the full cache's 7.99MB. The full key is the
@@ -1089,9 +1101,7 @@ export async function buildQueuePrefetch(
     } else {
       allIncRems = (await plugin.storage.getSession<IncrementalRem[]>(allIncrementalRemKey)) || [];
     }
-    // Same fallback the inline version used: while QueueEnter is still resolving
-    // a document scope, select from the full KB rather than blocking. The scope
-    // lands within a few seconds and later rebuilds pick it up.
+    // FORK (2026-12-26): null in the global queue only, see above.
     const scope = scopeRaw;
     const scopeSet = scope ? new Set(scope) : null;
 
@@ -1145,6 +1155,7 @@ export async function buildQueuePrefetch(
     // FORK (2026-12-23, owner request): what Another set aside comes after everything else.
     for (const id of setAside) {
       const x = sorted.find((s) => s.remId === id);
+      if (info.subQueueId && !scopeSet?.has(id)) continue; // FORK (2026-12-26): as in the filter above
       if (x && now >= x.nextRepDate && !excluded.has(id)) filtered.push(x);
     }
 
@@ -1333,6 +1344,13 @@ export async function primeQueuePrefetch(plugin: ReactRNPlugin, subQueueId: stri
  * rather than waiting for the next rebuild.
  */
 export function registerPrefetchTrackers(plugin: ReactRNPlugin) {
+  // FORK (2026-12-26): the SDK never runs a tracker again whose body has thrown once (its `track` leaves
+  // the mark that a run is under way). After one call refused by RemNote, Another answered "Could not
+  // fetch another item" at every press until the plugin restarted, and the counter stood still.
+  const track = (what: string, body: (rp: RNPlugin) => Promise<void>) =>
+    plugin.track(async (rp) => {
+      await body(rp).catch((e) => console.error(`[prefetch] ${what} failed:`, e));
+    });
   plugin.track(async (rp) => {
     const timerEnd = await rp.storage.getSynced<number>(noIncRemTimerKey);
     state.timerEndsAt = timerEnd && timerEnd > Date.now() ? timerEnd : null;
@@ -1341,7 +1359,7 @@ export function registerPrefetchTrackers(plugin: ReactRNPlugin) {
   // The queue widget writes this key when it mounts (only the widget writes it;
   // QueueExit clears it). The tracker fires on change only, so the same rem
   // shown twice in a row is not reported — which is fine: by then it is burned.
-  plugin.track(async (rp) => {
+  track('the report of what is on screen', async (rp) => {
     const remId = await rp.storage.getSession<RemId>(currentIncRemKey);
     if (remId) {
       bumpQueueTurn(); // FORK (2026-11-15, review 3 #1): see lib/queue_turn.ts
@@ -1354,7 +1372,7 @@ export function registerPrefetchTrackers(plugin: ReactRNPlugin) {
   // (a) The cache changed: a review, a reschedule, a dismissal, a new or re-dated Incremental
   //     Rem, a priority crossing the urgent limit. The read is the subscription; outside a
   //     queue session nothing is computed.
-  plugin.track(async (rp) => {
+  track('the recount after a change', async (rp) => {
     const slim = await rp.storage.getSession<SlimIncRem[]>(allIncrementalRemSlimKey);
     latestSlim = slim || null; // FORK (2026-11-15): what the other recounts count from
     if (!slim || !state.ready) return;
@@ -1362,7 +1380,7 @@ export function registerPrefetchTrackers(plugin: ReactRNPlugin) {
   });
   // (b) A review was recorded (updateReviewRemData and the offset picker write this mark).
   //     The rem joins the session's reviewed list, which this widget alone writes.
-  plugin.track(async (rp) => {
+  track('the recount after a review', async (rp) => {
     const left = await rp.storage.getSession<QueueLeftAfterReview | null>(queueLeftAfterReviewKey);
     if (!left || Date.now() - left.at > REVIEW_MARK_MAX_AGE_MS || reviewedThisSession.has(left.remId)) return;
     // FORK (2026-11-15, review): add to the list as STORED, not only as remembered. Right
@@ -1379,7 +1397,7 @@ export function registerPrefetchTrackers(plugin: ReactRNPlugin) {
   });
   // (c) The reviewed list itself: emptied when a queue session starts or ends, and read back
   //     here after a plugin restart.
-  plugin.track(async (rp) => {
+  track('the list of what was reviewed', async (rp) => {
     const list = await rp.storage.getSession<RemId[] | null>(queueReviewedInSessionKey);
     reviewedThisSession = new Set(list || []);
     await recountStillDue(plugin);
@@ -1388,7 +1406,7 @@ export function registerPrefetchTrackers(plugin: ReactRNPlugin) {
   // FORK (2026-11-14): the queue widget skipped a repeat (widgets/queue.tsx). That should
   // not happen any more — say so in the console, once, with what the queue did before it.
   let lastRepeatAt = 0;
-  plugin.track(async (rp) => {
+  track('the report of a repeat', async (rp) => {
     const hit = await rp.storage.getSession<{ remId: RemId; at: number } | null>(queueRepeatSkippedKey);
     // The key is never cleared, so the first run after a plugin restart sees an old hit:
     // only one that is fresh is news (review, 2026-11-15).
@@ -1407,7 +1425,7 @@ export function registerPrefetchTrackers(plugin: ReactRNPlugin) {
   // from the widget's frame the whole cache would cross the bridge before the skip. Only a
   // fresh note counts — the key is never cleared.
   let lastStaleSkipAt = 0;
-  plugin.track(async (rp) => {
+  track('the report of an item reviewed elsewhere', async (rp) => {
     const hit = await rp.storage.getSession<QueueStaleSkipped | null>(queueStaleSkippedKey);
     if (!hit || hit.at === lastStaleSkipAt || Date.now() - hit.at > REPEAT_REPORT_MAX_AGE_MS) return;
     lastStaleSkipAt = hit.at;
@@ -1422,7 +1440,7 @@ export function registerPrefetchTrackers(plugin: ReactRNPlugin) {
   });
 
   // FORK (2026-12-23): what this visit has set aside, as stored with the answers below.
-  plugin.track(async (rp) => {
+  track('the list of what was set aside', async (rp) => {
     setAside = (await rp.storage.getSession<QueueSlotSwap | null>(queueSlotSwapKey))?.aside ?? [];
   });
 
@@ -1431,10 +1449,11 @@ export function registerPrefetchTrackers(plugin: ReactRNPlugin) {
   // the answer is read and written through `plugin.storage`, so answering does not re-run this
   // tracker; the nonce guard covers a re-run that sees the same request again.
   let lastSwapNonce: string | null = null;
-  plugin.track(async (rp) => {
+  track('Another', async (rp) => {
     const req = await rp.storage.getSession<QueueSwapRequest | null>(queueSwapRequestKey);
     if (!req || req.nonce === lastSwapNonce) return;
     lastSwapNonce = req.nonce;
+    const loadedAt = queueItemLoadedAt(); // FORK (2026-12-26): see below
     const [current, onScreen] = await Promise.all([
       plugin.storage.getSession<QueueSlotSwap | null>(queueSlotSwapKey),
       plugin.storage.getSession<QueueSlotOnScreen | null>(queueSlotOnScreenKey),
@@ -1451,7 +1470,16 @@ export function registerPrefetchTrackers(plugin: ReactRNPlugin) {
     const forGeneration = generation;
     const remId = req.currentRemId;
     const next = await drawAnother(plugin, state.info, remId, until);
-    if (forGeneration !== generation) return; // the queue was left or entered anew meanwhile
+    // FORK (2026-12-26): the queue was left or entered anew meanwhile, or has moved on (RemNote's own →
+    // within the ~0.3 s of the draw). What was drawn has no slot to be shown in: it stays where it was, and
+    // nothing is set aside. Said, or the caller would hold the shortcuts for 6 s and then ask to try again.
+    if (forGeneration !== generation || queueItemLoadedAt() !== loadedAt) {
+      const now = await plugin.storage.getSession<QueueSlotSwap | null>(queueSlotSwapKey);
+      await plugin.storage.setSession(queueSlotSwapKey, {
+        slots: now?.slots ?? {}, aside: now?.aside ?? [], nonce: req.nonce, showRemId: null, next: false, gone: true,
+      });
+      return;
+    }
     // Nothing to put in this slot, but RemNote holds one more for its next slot: move on to it.
     const moveOn = !next && !!state.pending && !state.seen.has(state.pending.remId);
 
@@ -1463,8 +1491,12 @@ export function registerPrefetchTrackers(plugin: ReactRNPlugin) {
       state.dueCount++;
     }
     if (next) {
+      // FORK (2026-12-26): not yet "seen" — the queue widget says so when it is on the screen
+      // (noteIncRemDisplayed). Marked here, an item the queue moved past before showing it was not
+      // offered again in the visit.
       dropFromLists(next.remId);
-      burn(plugin, next.remId);
+      setAside = setAside.filter((id) => id !== next.remId);
+      writeSeen(plugin);
       if (state.dueCount > 0) state.dueCount--;
       void plugin.storage.setSession(incremReviewStartTimeKey, Date.now());
     } else if (moveOn) {

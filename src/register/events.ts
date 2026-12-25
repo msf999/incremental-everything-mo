@@ -29,6 +29,7 @@ import {
   dismissedPowerupCode,
   repHistorySlotCode,
   incrementalQueueActiveKey,
+  QueueSlotSwap, // FORK (2026-12-26)
   queueSlotSwapKey, // FORK (2026-10-11, Deviation 16)
   queueSwapRequestKey, // FORK (2026-10-11, Deviation 16)
   currentIncRemKey, // FORK (2026-10-11)
@@ -203,6 +204,7 @@ export function registerQueueExitListener(
   resetSessionItemCounter: ResetSessionItemCounter
 ) {
   plugin.event.addListener(AppEvents.QueueExit, undefined, async ({ subQueueId: rawSubQueueId }) => {
+    const enteredBefore = queueEnteredAt; // FORK (2026-12-26): see the last reset below
     // The regular-queue Mastery Drill's one-session document gets no document shield (see QueueEnter).
     const subQueueId = isNativeDrillQueue(rawSubQueueId) ? undefined : rawSubQueueId;
     // Safety net: always clear the incremental queue flag on exit.
@@ -468,7 +470,9 @@ export function registerQueueExitListener(
     if (verifyNotes.length) summary.push(`verify: ${verifyNotes.join(' | ')}`);
     console.log(`[QueueExit] Shield summary (${Date.now() - exitStartedAt}ms)\n  ${summary.join('\n  ')}`);
 
-    resetSessionItemCounter();
+    // FORK (2026-12-26): some 25 calls after the exit. A queue entered meanwhile has its own preparation by
+    // now, and one without flashcards stayed on RemNote's finished screen when this emptied it.
+    if (enteredBefore === queueEnteredAt) resetSessionItemCounter();
 
     // The Priority Queue document you just practised is drained of what you
     // reviewed and topped back up, so it is ready before the next Practice.
@@ -556,6 +560,14 @@ async function schedulePriorityQueueAutoRefresh(plugin: ReactRNPlugin, queueId: 
 // left, turned the small one opened after it into its own half a minute later: "+ 1347" on the counter
 // instead of "+ 3", and items from outside the document.
 let queueVisit = 0;
+// FORK (2026-12-26): when the last entry began (0: none yet), and the way to run one for a queue that
+// RemNote did not say was entered (both registerQueueEnterListener).
+let queueEnteredAt = 0;
+let enterOpenQueue: ((subQueueId: string | undefined) => Promise<void>) | undefined;
+/** How long after the address changed to a queue its QueueEnter is waited for (seen live: 12 to 200 ms). */
+const ENTER_EVENT_WAIT_MS = 1500;
+/** An entry this shortly before the change of address counts as this queue's own. */
+const ENTER_EVENT_EARLY_MS = 500;
 
 /**
  * Registers the global `AppEvents.URLChange` listener (triggered on any internal navigation)
@@ -579,6 +591,8 @@ export function registerURLChangeListener(
     })
     .catch(() => {});
   plugin.event.addListener(AppEvents.URLChange, undefined, async () => {
+    const changedAt = Date.now();
+    const visitBefore = queueVisit; // FORK (2026-12-26): before the question, see `enteredSince`
     const url = await plugin.window.getURL();
     // FORK (2026-11-15, reproduced live): leaving a queue — or moving to another one — ends its
     // visit: the GetNextCard bookkeeping and the prefetch go, as on QueueExit, which RemNote does
@@ -590,8 +604,23 @@ export function registerURLChangeListener(
     // with no URL change yet to compare with — and it touches module state only.
     const openQueue = queueOfPath(url);
     const thisQueue = openQueue.inQueue ? openQueue.subQueueId ?? '' : null;
-    if (thisQueue === null) queueVisit++; // FORK (2026-12-25)
-    if (thisQueue === null || (lastQueue !== null && thisQueue !== lastQueue)) resetSessionItemCounter?.();
+    // FORK (2026-12-26, reproduced live, 4 of 9): QueueEnter follows the change of address by 12 to 20 ms,
+    // and so does the answer above. An entry that began meanwhile is newer than this change, whatever the
+    // address looks like, and has reset (or is resetting) for itself: it is neither ended nor emptied here.
+    const enteredSince = queueVisit !== visitBefore;
+    const outside = thisQueue === null && !enteredSince;
+    if (outside) queueVisit++; // FORK (2026-12-25)
+    if (outside || (!enteredSince && lastQueue !== null && thisQueue !== lastQueue)) resetSessionItemCounter?.();
+    // FORK (2026-12-26): RemNote does not always say that a queue was entered (iOS). Without an entry the
+    // queue was served and counted from the one before it. Nobody has entered this one a moment later: enter
+    // it here. A QueueEnter that comes later still is simply the next visit.
+    if (thisQueue !== null && thisQueue !== lastQueue && !enteredSince) {
+      setTimeout(() => {
+        if (queueVisit !== visitBefore || queueEnteredAt > changedAt - ENTER_EVENT_EARLY_MS) return;
+        console.log('[QueueEnter] no event for the queue the address shows; entering it.');
+        void enterOpenQueue?.(openQueue.subQueueId);
+      }, ENTER_EVENT_WAIT_MS);
+    }
     lastQueue = thisQueue;
     // Entering a queue: forget the editor selection, or a queue command run in the
     // next seconds would act on it instead of the card. Here as well as in
@@ -602,7 +631,7 @@ export function registerURLChangeListener(
     superLightQueueOpen = inQueue;
     if (inQueue && !wasInQueue) await clearSelectionCache(plugin);
     wasInQueue = inQueue;
-    if (!url.includes('/flashcards')) {
+    if (outside) { // FORK (2026-12-26): Learn New (/need_to_learn/…) is a queue; upstream asks for '/flashcards'
       clearQueueUI(plugin);
       await setCurrentIncrementalRem(plugin, undefined);
       // Leaving the queue by navigation (Review in Editor, a link, a tab switch)
@@ -765,6 +794,7 @@ async function enterQueueInLightMode(
 
   if (!scopeForItemSelection) {
     // The global queue: no document scope to wait for.
+    if (over()) return; // FORK (2026-12-26): or the counter below is written over the next queue's
     prime();
     const dueInKB = getDueIncRemStats(incRems); // FORK (Deviation 9): the urgent figure and the buckets too
     registerQueueCounter(plugin, dueInKB.count, dueInKB.priorityBuckets, dueInKB.urgentCount);
@@ -798,6 +828,7 @@ async function enterQueueInLightMode(
   if (over()) return; // FORK (2026-12-25)
   if (priorityCalcScope.size > 0) {
     await plugin.storage.setSession(priorityCalcScopeRemIdsKey, Array.from(priorityCalcScope));
+    if (over()) return; // FORK (2026-12-26)
   }
 
   const due = getDueIncRemStats(incRems, itemSelectionScope); // FORK (Deviation 9)
@@ -1138,8 +1169,10 @@ export function registerQueueEnterListener(
   // Rems were loaded ('early'), or a complete one.
   let heardEntry = 'none' as 'none' | 'early' | 'complete';
 
-  plugin.event.addListener(AppEvents.QueueEnter, undefined, async (data: { subQueueId?: string }) => {
+  // FORK (2026-12-26): by name, for a queue whose event does not come (registerURLChangeListener).
+  const onQueueEnter = async (data: { subQueueId?: string }) => {
     const visit = ++queueVisit; // FORK (2026-12-25)
+    queueEnteredAt = Date.now(); // FORK (2026-12-26)
     if (heardEntry === 'none') heardEntry = 'early'; // from here on the stored lists are this visit's
     // FORK (2026-10-11, reproduced live): a 🔄 swap never outlives its queue session.
     // resetQueueSession clears both keys on QueueExit, but leaving the queue by navigation
@@ -1158,10 +1191,19 @@ export function registerQueueEnterListener(
     const listLoaded = await plugin.storage.getSession<boolean>('inc_rem_cache_fully_loaded');
     heardEntry = listLoaded ? 'complete' : 'early'; // FORK (2026-12-23)
     await runQueueEnter(data, visit);
+    if (visit !== queueVisit) return; // FORK (2026-12-26): left or entered anew; the rest is the next entry's
     // FORK (2026-12-23, R-061): after the entry, which works on the cache as it is; the prefetch
     // recounts by itself when the cache changes (lib/queue_prefetch.ts), and the counter with it.
     void catchUpIncRemCache(plugin, 'queue entry');
-  });
+    // FORK (2026-12-26): a queue without flashcards is asked for an item once, and the rescue that starts
+    // (lib/queue_empty_start.ts) waits 20 to 40 s. A big folder's scope can take longer, and the queue stayed
+    // on RemNote's finished screen with items due. The scope is known now: look at the screen once more.
+    if (!isNativeDrillQueue(data.subQueueId) && queueRouteKind(await plugin.window.getURL()) === 'spaced' && visit === queueVisit) {
+      await rescueOpenQueue(plugin, data.subQueueId);
+    }
+  };
+  plugin.event.addListener(AppEvents.QueueEnter, undefined, onQueueEnter);
+  enterOpenQueue = (subQueueId) => onQueueEnter({ subQueueId });
 
   // FORK (2026-08-15, found by in-app testing): run the same pre-calculation when
   // the plugin activates while the queue is ALREADY open.
@@ -1214,6 +1256,7 @@ export function registerQueueEnterListener(
       const openQueue = queueOfPath(url);
       if (!openQueue.inQueue || heardEntry === 'complete') return;
       const visit = ++queueVisit; // FORK (2026-12-25)
+      queueEnteredAt = Date.now(); // FORK (2026-12-26)
       const loaded = await plugin.storage.getSession<boolean>('inc_rem_cache_fully_loaded');
       if (!loaded) {
         console.warn(
@@ -1241,7 +1284,9 @@ export function registerQueueEnterListener(
       if (heardEntry === 'none' && openAtStart.inQueue && openAtStart.subQueueId === openQueue.subQueueId) {
         shown.push(...((await seenBeforeRestart) || []));
         const held = await plugin.storage.getSession<RemId | null>(queueHeldCandidateKey);
-        if (held) shown.push(held);
+        // FORK (2026-12-26): unless Another has set it aside since it was handed out: it may come back.
+        const aside = (await plugin.storage.getSession<QueueSlotSwap | null>(queueSlotSwapKey))?.aside ?? [];
+        if (held && !aside.includes(held)) shown.push(held);
         if ((await plugin.queue.getCurrentQueueScreenType()) === QueueItemType.Plugin) {
           const onScreen = await plugin.storage.getSession<RemId>(currentIncRemKey);
           if (onScreen) shown.push(onScreen);

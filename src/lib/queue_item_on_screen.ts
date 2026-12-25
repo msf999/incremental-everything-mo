@@ -15,18 +15,23 @@
 //  3. It is about to be old. Next saves for about 0.2 s before it moves the queue on, and the
 //     answer row runs in another frame, where the shortcuts' in-flight guard (action_guard.ts)
 //     does not reach. The row names the Rem it is working on in `queueRowActionKey` meanwhile.
+//     A shortcut that is saving names its Rem to the guard (2026-12-26): Ctrl+J pressed right after
+//     Opt+T opened for the item just reviewed, and its Accept rescheduled that one and took the next
+//     one away.
 //
 // What it cost (1.0.317, test account): Skip, Next or Previous clicked and Opt+T pressed 50 ms later
 // recorded a review of the item just left and took the next item away unreviewed.
 //
-// A shortcut that moves the queue on is DROPPED while the item is not settled (nobody can mean the
-// item that is only just appearing); a command that opens something WAITS for the item instead.
+// A shortcut that works on the item itself is DROPPED while the item is not settled (nobody can mean the
+// one that is only just appearing): Next, Skip, Another, Open, and the preview (Ctrl+P) and ✎ Edit (Ctrl+E)
+// with them. A command that opens a popup about it WAITS for the item instead.
 //
 // The two timestamps below live in the frame that runs the commands (the index widget), which must
 // call registerQueueItemTracking. In any other frame they stay 0 and only rule 1 applies.
 
 import { AppEvents, QueueItemType, RNPlugin } from '@remnote/plugin-sdk';
 import { currentIncRemKey, queueRowActionKey, QueueRowAction } from './consts';
+import { actionWorksOn } from './action_guard'; // (2026-12-26)
 
 /** The new item's widget has always announced itself well within this. */
 const LOADING_MAX_MS = 1500;
@@ -46,6 +51,9 @@ let lastAnnounced: string | undefined;
 
 /** Anything noted before this belongs to an item that has left the screen. */
 export const queueItemChangedAt = (): number => changedAt;
+
+/** When RemNote last put something else on its queue screen (0: a flashcard). */
+export const queueItemLoadedAt = (): number => loadedAt;
 
 export function registerQueueItemTracking(plugin: RNPlugin): void {
   plugin.event.addListener(AppEvents.QueueLoadCard, undefined, (data: { cardId?: string } | undefined) => {
@@ -83,8 +91,11 @@ export interface QueueItemOnScreen {
 export async function incRemOnQueueScreen(plugin: RNPlugin): Promise<QueueItemOnScreen> {
   if ((await plugin.queue.getCurrentQueueScreenType()) !== QueueItemType.Plugin) return { settled: true };
   const remId = (await plugin.storage.getSession<string>(currentIncRemKey)) || undefined;
-  const settled = !itemIsLoading() && !(remId && (await rowIsBusyWith(plugin, remId)));
-  return { remId, settled };
+  // (2026-12-26) The new item has not said its name in 1.5 s, on a very slow device say: the one known is
+  // the item left, and a press on what looks like an empty screen recorded a review of it.
+  if (loadedAt > announcedAt && !itemIsLoading()) return { settled: true };
+  const busy = !!remId && (actionWorksOn() === remId || (await rowIsBusyWith(plugin, remId)));
+  return { remId, settled: !itemIsLoading() && !busy };
 }
 
 /**
