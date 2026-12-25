@@ -6,7 +6,16 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { describeRotation, nextRotationDate, parseRotation, rotationGroup, rotationPeriodDays, RotationRule } from './rotation';
+import {
+  describeRotation,
+  nextRotationDate,
+  parseRotation,
+  rotationGroup,
+  rotationPeriodDays,
+  RotationRule,
+  ROTATION_HELP,
+  ROTATION_HELP_SHORT,
+} from './rotation';
 
 /** Local time. Months are 1-based here, for readability. */
 const at = (y: number, m: number, d: number, h = 21, min = 30) => new Date(y, m - 1, d, h, min, 0).getTime();
@@ -653,5 +662,19 @@ describe('rotationPeriodDays and rotationGroup (2026-11-24, the table)', () => {
     const texts = ['3 march', 'monthly', '1st and 15th', 'every 2 weeks on monday', 'sunday', 'weekdays', '1'];
     const sorted = [...texts].sort((a, b) => period(a)! - period(b)!);
     assert.deepEqual(sorted, ['1', 'weekdays', 'sunday', 'every 2 weeks on monday', '1st and 15th', 'monthly', '3 march']);
+  });
+});
+
+describe('the help for a Rotation that was not understood', () => {
+  it('gives only examples that are understood', () => {
+    for (const help of [ROTATION_HELP, ROTATION_HELP_SHORT]) {
+      const examples = help.split('Examples: ')[1].split('. ')[0].split(' · ');
+      assert.ok(examples.length >= 5);
+      for (const example of examples) assert.notEqual(parseRotation(example).kind, 'invalid', example);
+    }
+  });
+
+  it("fits Next's hover tip: two lines of 60 characters", () => {
+    assert.ok(`Next (normal schedule): ${ROTATION_HELP_SHORT}`.length <= 120);
   });
 });

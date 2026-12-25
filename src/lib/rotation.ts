@@ -1122,6 +1122,10 @@ export const ROTATION_HELP =
   'every 2 weeks on monday · 1st · 1st and 15th · last day of the month · first saturday of the month · 3 march. ' +
   'Leave it empty (or "default") for the normal schedule.';
 
+/** The same for Next's hover tip, which has two lines of 60 characters (answer_buttons.tsx). */
+export const ROTATION_HELP_SHORT =
+  'Rotation not understood. Examples: 5 days · 2 weeks · mon, fri · weekdays · 1st and 15th';
+
 // ---------------------------------------------------------------------------
 // For the Incremental Rems table (2026-11-24, owner request: sort and filter by Rotation)
 // ---------------------------------------------------------------------------

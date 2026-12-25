@@ -136,7 +136,7 @@ import {
   rotationWeekendId, // FORK (2026-11-21): which days a Rotation's weekend is
 } from '../lib/consts';
 import { getIncrementalRemFromRem, handleNextRepetitionClick, handleNextRepetitionManualOffset, rescheduleWithoutReview, requestQueueDashboardRefocus } from '../lib/incremental_rem';
-import { parseRotation, describeRotation, ROTATION_HELP } from '../lib/rotation'; // FORK (2026-11-14): Rotation in plain language
+import { parseRotation, describeRotation, ROTATION_HELP_SHORT } from '../lib/rotation'; // FORK (2026-11-14): Rotation in plain language
 import { removeIncrementalRemCache } from '../lib/incremental_rem/cache';
 import { IncrementalRem } from '../lib/incremental_rem';
 import type { SlimIncRem } from '../lib/incremental_rem/cache';
@@ -652,11 +652,13 @@ export function AnswerButtons() {
   const rotationRule = parseRotation(incRemInfo.rotation, { weekend: rotationWeekend });
   const hasInvalidRotation = rotationRule.kind === 'invalid';
   const rotationWords = describeRotation(rotationRule, { weekend: rotationWeekend });
-  const rotationTip = hasInvalidRotation
-    ? ` — ${ROTATION_HELP} (written: "${incRemInfo.rotation}")`
-    : rotationWords
-    ? ` — Rotation: ${rotationWords}`
-    : '';
+  // The hover texts of this row stay within 120 characters: its frame has room for two lines under
+  // a button, and HoverTipLayer leaves a longer text to the system's tooltip, which RemNote's
+  // desktop app often does not show (2026-12-25).
+  const nextTitle = hasInvalidRotation
+    ? `Next (normal schedule): ${ROTATION_HELP_SHORT}`
+    : 'Next (Cmd/Ctrl+Right or Opt+T): record the review and move on' +
+      (rotationWords ? ` — Rotation: ${rotationWords}` : '');
 
   const warningStyle: React.CSSProperties = hasInvalidRotation
     ? {
@@ -863,10 +865,10 @@ export function AnswerButtons() {
   };
   const openTitle = shouldSkipRemDocumentForOpenEditor
     ? 'Open external link(s) in new tab(s), then advance the queue (title ends with "(OpenLink)" — no Rem document tab)'
-    : 'Open (Ctrl+G): open this Rem in the editor, then advance (external URLs open in tabs only when the title ends with "(OpenLink)")';
+    : 'Open (Ctrl+G): open this Rem in the editor, then move on ("(OpenLink)" at the end of a title opens its links instead)';
   const newTabTitle = shouldSkipRemDocumentForOpenEditor
     ? 'Open in a new tab (Ctrl+Shift+G): open the external link(s) in new tab(s), record the review and move on'
-    : 'Open in a new tab (Ctrl+Shift+G): record the review, move on, and open this Rem in a new browser tab — the queue stays in this one';
+    : 'Open in a new tab (Ctrl+Shift+G): record the review, open this Rem in a new browser tab, and move on here';
 
   const dividerStyle: React.CSSProperties = {
     width: '1px',
@@ -1019,7 +1021,7 @@ export function AnswerButtons() {
           variant="secondary"
           disabled={isBusy}
           onClick={() => runExclusive(handleNextClick)}
-          title={`Next (Cmd+Right / Ctrl+Right, or Opt+T): Mark as reviewed, calculate next interval, and advance to next item${rotationTip}`}
+          title={nextTitle}
           style={{
             // Outline colouring (Dismiss-style): border + font only, neutral background.
             color: 'var(--rn-clr-blue, #3b82f6)',

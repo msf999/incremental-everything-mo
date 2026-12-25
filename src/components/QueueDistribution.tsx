@@ -193,10 +193,10 @@ export function QueueDistribution(props: {
             // has to travel with its own segment, and at 18px tall there is no room
             // for ten of them, so the range lives on hover instead.
             title={
-              `Priority ${bandRange(band)}\n` +
+              // Two lines, the room there is above the bar (see nextTitle in answer_buttons.tsx).
+              `Priority ${bandRange(band)}${band === highlightBand ? ' — the current item is here' : ''}\n` +
               `${n} due Incremental Rem${n === 1 ? '' : 's'}` +
-              (total > 0 ? ` — ${((n / total) * 100).toFixed(1)}% of the ${total} due` : '') +
-              (band === highlightBand ? '\n\nThis is where the current item sits.' : '')
+              (total > 0 ? ` — ${((n / total) * 100).toFixed(1)}% of the ${total} due` : '')
             }
             style={{
               // Floor = just wide enough for THIS band's number, so all ten
