@@ -65,7 +65,7 @@ import { flushCacheUpdatesNow, flushRatedCardsNow, updateCardPriorityCache, upda
 // sandbox (classic-script eval of `import.meta`), see the note in tracker.ts.
 import { readCardPriorityByRem } from '../lib/card_priority/shared_read';
 import { setCurrentIncrementalRem } from '../lib/incremental_rem';
-import { transferToDismissed } from '../lib/dismissed';
+import { keepHistoryOfUntagged, transferToDismissed } from '../lib/dismissed'; // FORK (2026-12-26): the first
 import { IncrementalRep } from '../lib/incremental_rem/types';
 import { isPriorityReviewDocument, extractOriginalScopeFromPriorityReview } from '../lib/priority_review_document';
 import { ensureShieldCoolingScanned, runShieldCoolingScan } from '../lib/priority_review_document/shield_cooling_scan';
@@ -113,7 +113,7 @@ import { registerTagSubtreeCSSListeners } from '../lib/tag_subtree_css';
 import { queueOfPath } from '../lib/queue_url'; // FORK (2026-11-15, R-038)
 import { queueRouteKind } from '../lib/queue_route'; // FORK (2026-12-23)
 import { rescueOpenQueue } from './callbacks'; // FORK (2026-12-23)
-import { noteHandTagged } from '../lib/hand_tagged'; // FORK (2026-12-23)
+import { forgetHandTagged, noteHandTagged } from '../lib/hand_tagged'; // FORK (2026-12-23)
 
 // Debounce/timeout constants
 const CARD_PROCESSING_DEBOUNCE_MS = 2000;
@@ -1508,14 +1508,47 @@ export function registerGlobalRemChangedListener(
   // stored copy at the next start. Looking up each child during the job would add a bridge
   // call to every event the suppression exists to skip; they are looked up afterwards instead.
   const suppressedChildIds = new Set<RemId>();
+  // FORK (2026-12-26): and the Incremental Rems among them. One may have lost its tag by hand while the job
+  // ran, and moving its history to the Dismissed tag is this listener's work. Passed over, the only copy was
+  // the plugin's list, and the next catch-up pass dropped it from there.
+  const suppressedIncRemIds = new Set<RemId>();
   const SUPPRESSED_CHILD_CAP = 1000;
   let suppressedDrainTimer: ReturnType<typeof setTimeout> | null = null;
+  const noteSuppressed = (remId: RemId) => {
+    const known = isKnownIncRemId(remId);
+    if (known === undefined || (known === false && !FORK_FEATURES.warmStartCache)) return;
+    const list = known ? suppressedIncRemIds : suppressedChildIds;
+    if (list.size >= SUPPRESSED_CHILD_CAP) return;
+    list.add(remId);
+    if (!suppressedDrainTimer) suppressedDrainTimer = setTimeout(() => void drainSuppressedChildren(), 3000);
+  };
+  /** Resolves with false when another job has begun and some are left for after it. */
+  const lookForLostTags = async (): Promise<boolean> => {
+    if (suppressedIncRemIds.size === 0) return true;
+    const tagged = await (await plugin.powerup.getPowerupByCode(powerupCode))?.taggedRem();
+    const taggedIds = new Set((tagged ?? []).map((rem) => rem._id));
+    for (const id of Array.from(suppressedIncRemIds)) {
+      if (!taggedIds.has(id)) {
+        if (await isOperationSuppressed(plugin)) return false;
+        const rem = await plugin.rem.findOne(id);
+        if (!rem || !(await rem.hasPowerup(powerupCode))) { // asked itself: a list RemNote cut short proves nothing
+          if (rem) await keepHistoryOfUntagged(plugin, rem);
+          await dropIncRemFromCache(plugin, id);
+        }
+      }
+      suppressedIncRemIds.delete(id);
+    }
+    return true;
+  };
   const drainSuppressedChildren = async () => {
     suppressedDrainTimer = null;
     if (await isOperationSuppressed(plugin)) {
       suppressedDrainTimer = setTimeout(() => void drainSuppressedChildren(), 3000);
       return;
     }
+    // What fails here is left to the catch-up pass (these Rems are marked).
+    const done = await lookForLostTags().catch((e) => (console.warn('[GlobalRemChanged] looking for lost tags failed', e), true));
+    if (!done && !suppressedDrainTimer) suppressedDrainTimer = setTimeout(() => void drainSuppressedChildren(), 3000);
     const ids = Array.from(suppressedChildIds);
     suppressedChildIds.clear();
     for (const id of ids) {
@@ -1594,15 +1627,9 @@ export function registerGlobalRemChangedListener(
       const isBatchActive = await isOperationSuppressed(plugin);
       if (isBatchActive) {
         // FORK (2026-11-15, review 3 #3): a change to something that is not an Incremental Rem
-        // may be one of its property rows — checked when the job is over (see above).
-        if (
-          FORK_FEATURES.warmStartCache &&
-          isKnownIncRemId(data.remId) === false &&
-          suppressedChildIds.size < SUPPRESSED_CHILD_CAP
-        ) {
-          suppressedChildIds.add(data.remId);
-          if (!suppressedDrainTimer) suppressedDrainTimer = setTimeout(() => void drainSuppressedChildren(), 3000);
-        }
+        // may be one of its property rows, and one to an Incremental Rem the end of its tag
+        // (2026-12-26) — checked when the job is over (see above).
+        noteSuppressed(data.remId);
         return;
       }
 
@@ -1717,6 +1744,7 @@ export function registerGlobalRemChangedListener(
         // before the flag was set, but fires inside a batch operation.
         const isBatchActiveNow = await isOperationSuppressed(plugin);
         if (isBatchActiveNow) {
+          noteSuppressed(data.remId); // FORK (2026-12-26)
           pendingHistoryMap.delete(data.remId);
           pendingNextRepDateMap.delete(data.remId);
           return;
@@ -1747,6 +1775,7 @@ export function registerGlobalRemChangedListener(
         // and the Rems Table went on counting a Rem that was no longer incremental.
         if (!superLight && !hasIncremental && isKnownIncRemId(data.remId)) {
           await dropIncRemFromCache(plugin, data.remId);
+          forgetHandTagged(data.remId); // FORK (2026-12-26): tagged again, it is filled in again
         }
 
         // === MANUAL DATE RESET DETECTION ===

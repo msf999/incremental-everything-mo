@@ -36,6 +36,11 @@ const filled = new Set<string>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 let running = false;
 
+/** (2026-12-26) The tag has been taken off this Rem: put on once more, it is a new start. */
+export function forgetHandTagged(remId: string): void {
+  filled.delete(remId);
+}
+
 /** A Rem that carries the tag and has no history was changed here. */
 export function noteHandTagged(plugin: ReactRNPlugin, remId: string): void {
   if (filled.has(remId)) return;
@@ -84,8 +89,13 @@ export async function readHandTagged(
   for (const child of children ?? []) {
     const key = child.text?.length === 1 ? (child.text[0] as { i?: string; _id?: string }) : undefined;
     if (key?.i !== 'q' || !key._id || !child.backText?.length) continue;
-    const name = await words((await plugin.rem.findOne(key._id))?.text);
-    if (ROWS.includes(name) && !own[name]) return null;
+    const definition = await plugin.rem.findOne(key._id);
+    const name = await words(definition?.text);
+    if (!ROWS.includes(name) || own[name]) continue;
+    // (2026-12-26) A row of this tag, not one named alike of another tag on the Rem (a to-do's "Priority"):
+    // a property is defined under its tag. Not knowing the tag, it is taken for one of ours.
+    const incremental = (await plugin.powerup.getPowerupByCode(powerupCode).catch(() => undefined))?._id;
+    if (!incremental || definition?.parent === incremental) return null;
   }
   const number = parseInt(own.Priority, 10);
   return { priority: Number.isNaN(number) ? undefined : number, rotation: own.Rotation || undefined };
@@ -155,6 +165,7 @@ export async function fillIn(plugin: ReactRNPlugin, ids: string[]): Promise<Fill
         if (entry) entries.set(rem._id, entry);
       } catch (error) {
         failed++;
+        filled.delete(rem._id); // (2026-12-26) the next change of the Rem, or the command, tries again
         console.error('[HandTagged] could not give this Rem its properties', rem._id, error);
       }
     }

@@ -166,6 +166,7 @@ import { handleReviewInEditorRem } from '../lib/review_actions';
 import { handleCardPriorityInheritance } from '../lib/card_priority/card_priority_inheritance';
 import { useIESetting } from '../lib/settings';
 import { handFocusBackToRemNote } from '../lib/keep_focus_with_remnote'; // FORK (2026-10-11)
+import { sayNotSaved } from '../lib/notice'; // FORK (2026-12-26)
 
 // FORK (2026-11-15, review): see lib/phone.ts — off the phone this frame keeps the borders it had.
 keepBorderVariableUndefinedOffPhone();
@@ -256,6 +257,8 @@ export function AnswerButtons() {
       await fn();
     } catch (e) {
       console.error('[AnswerButtons] action failed', e);
+      // (2026-12-26) It ended in the console only, and the item stood there as if nothing had been pressed.
+      void sayNotSaved(plugin, 'RemNote did not take that change, so this item stays here. Please try again.', e);
     } finally {
       busyRef.current = false;
       // Never reached when the action took this frame with it: the reader ignores a mark older

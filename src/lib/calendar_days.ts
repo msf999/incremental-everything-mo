@@ -7,6 +7,15 @@
 // noon on, and "15 hours" the evening before it was due.
 import dayjs from 'dayjs';
 
+/**
+ * (2026-12-26) The moment `days` calendar days after `from`. A day is not always 24 hours: where clocks change,
+ * "in 10 days" from half past midnight was the evening of the ninth, and the popup that promised the tenth
+ * saved the day before. Part-days are hours.
+ */
+export function addDays(from: number, days: number): number {
+  return Number.isInteger(days) ? dayjs(from).add(days, 'day').valueOf() : from + days * 86_400_000;
+}
+
 /** Calendar days from today to the day of `ms`: 0 today, 1 tomorrow, negative for days gone by. */
 export function calendarDaysUntil(ms: number, now: number = Date.now()): number {
   return dayjs(ms).startOf('day').diff(dayjs(now).startOf('day'), 'day');

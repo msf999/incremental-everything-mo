@@ -35,7 +35,9 @@ import { getInitialPriority } from '../priority_inheritance';
 import { stampNoteAndContext, setPendingReviewNote } from '../history_notes';
 import { updateIncrementalRemCache } from './cache';
 import { markIncRemDirty } from './persistence'; // FORK (10297b3 sync)
-import { mergeHistoryFromDismissed } from '../dismissed';
+import { takeUpDismissedHistory } from '../dismissed'; // FORK (2026-12-26)
+import { sayNotSaved } from '../notice'; // FORK (2026-12-26)
+import { addDays } from '../calendar_days'; // FORK (2026-12-26)
 import { registerRemsAsPdfKnown, registerRemsAsHtmlKnown, isHtmlSource } from '../pdfUtils';
 import { syncPriorityBand } from '../priority_bands';
 import { getIESetting } from '../settings';
@@ -453,7 +455,7 @@ export async function updateReviewRemData(
     // entry that was not saved. Park it again, or a retry would save the review without it
     // while the note box still shows it.
     if (lastEntry?.notes) await setPendingReviewNote(plugin, incRem.remId, lastEntry.notes);
-    await plugin.app.toast('Could not save that review — the item stays due. Please try again.');
+    await sayNotSaved(plugin, 'This review could not be saved. The item stays due; please try again.');
     return null;
   }
 
@@ -510,7 +512,10 @@ export async function handleNextRepetitionClick(
   // FORK (2026-12-23): `advanceQueue: false` records the review and stops there, as in
   // handleNextRepetitionManualOffset: Open and Ctrl+G open the Rem from the item itself
   // (../open_from_queue). Returns whether the review was saved.
-  options?: { advanceQueue?: boolean }
+  // (2026-12-26) `stillShown`: asked right before the advance; false when the queue has moved on while
+  // the review was saved (Skip, RemNote's own →, another queue opened), so that the advance does not take
+  // away an item nobody has seen.
+  options?: { advanceQueue?: boolean; stillShown?: () => boolean }
 ): Promise<boolean> {
   if (!incRem) return false;
 
@@ -556,6 +561,7 @@ export async function handleNextRepetitionClick(
     // FORK (2026-10-10): lift the suppression before the advance — it can tear this
     // sandbox down, and then the finally below never runs (operation_suppression).
     await endOperationSuppression(plugin);
+    if (options?.stillShown?.() === false) return true; // FORK (2026-12-26)
     await markLeftAfterReview(plugin, incRem.remId); // FORK (2026-11-14)
     await plugin.queue.removeCurrentCardFromQueue();
     void noteIfStillOnItem(plugin, incRem.remId); // FORK (2026-11-14)
@@ -638,7 +644,7 @@ export async function handleNextRepetitionManualOffset(
     if (!saved) {
       // FORK (2026-10-11, review): keep the review note — see updateReviewRemData.
       if (manualEntry.notes) await setPendingReviewNote(plugin, incRem.remId, manualEntry.notes);
-      await plugin.app.toast('Could not save that review — the item stays due. Please try again.');
+      await sayNotSaved(plugin, 'This review could not be saved. The item stays due; please try again.');
       return false;
     }
 
@@ -713,7 +719,7 @@ export async function rescheduleWithoutReview(
     }
     const saved = await updateSRSDataForRem(plugin, incRem.remId, targetDay, base);
     if (!saved) {
-      await plugin.app.toast('Could not reschedule that item — it stays due. Please try again.');
+      await sayNotSaved(plugin, 'This item could not be rescheduled. It stays due; please try again.');
       return;
     }
 
@@ -1094,27 +1100,31 @@ export async function initIncrementalRem(plugin: ReactRNPlugin, rem: PluginRem, 
     }
 
     let triggeredCascade = false;
+    let tagged = false; // FORK (2026-12-26): the tag was put on here
+    let written = false; // … and its properties stand: from here on nothing is taken back
     try {
-      // Read any PDF reading state parked on the Dismissed powerup BEFORE the
-      // merge below, which removes that powerup and would take the property with
-      // it. It is written back after the Incremental powerup is attached — a
-      // property cannot be set for a powerup the Rem does not yet carry.
+      // Read any PDF reading state parked on the Dismissed powerup BEFORE that
+      // powerup goes and takes the property with it. It is written back after
+      // the Incremental powerup is attached — a property cannot be set for a
+      // powerup the Rem does not yet carry.
       const carriedPdfState = await readRawPdfState(rem, dismissedPowerupCode);
 
       // Independent reads — run concurrently instead of serially. The dismissed-history
       // merge and the two settings lookups don't depend on one another.
-      const [dismissedHistory, initialIntervalSetting, defaultPrioritySetting] = await Promise.all([
-        // Check for dismissed history to import (merge from previous learning sessions)
-        mergeHistoryFromDismissed(plugin, rem),
+      const [dismissed, initialIntervalSetting, defaultPrioritySetting] = await Promise.all([
+        // Check for dismissed history to import (merge from previous learning sessions).
+        // FORK (2026-12-26): its tag stays on until the history is written below.
+        takeUpDismissedHistory(plugin, rem),
         // Per-type Initial Interval when one is set, else the general setting.
         getInitialIntervalForRem(plugin, rem),
         getIESetting(plugin, defaultPriorityId),
       ]);
-      const hasExistingHistory = dismissedHistory && dismissedHistory.length > 0;
+      const dismissedHistory = dismissed.history;
+      const hasExistingHistory = dismissedHistory.length > 0;
       const initialInterval = initialIntervalSetting || 0;
       const defaultPriority = Math.min(100, Math.max(0, defaultPrioritySetting || 10));
 
-      const nextRepDate = options?.nextRepDate ?? new Date(Date.now() + (initialInterval * 24 * 60 * 60 * 1000));
+      const nextRepDate = options?.nextRepDate ?? new Date(addDays(Date.now(), initialInterval)); // FORK (2026-12-26): addDays
       const firstRepIsToday = dayjs(nextRepDate).isSame(dayjs(), 'day');
 
       // The inherited-priority walk runs in parallel with the next-rep daily-doc
@@ -1139,10 +1149,9 @@ export async function initIncrementalRem(plugin: ReactRNPlugin, rem: PluginRem, 
           : getInitialPriority(plugin, rem, defaultPriority, options?.explicitParentId),
         getDailyDocReferenceForDate(plugin, nextRepDate),
       ]);
-      if (!dateRef) {
-        console.warn(`[initIncrementalRem] No daily document for ${nextRepDate.toISOString()} — ${rem._id} was not made incremental.`);
-        return;
-      }
+      // FORK (2026-12-26): thrown, not returned. Every caller went on as if the Rem had been made incremental,
+      // and the filling-in of a Rem tagged by hand counted it as filled.
+      if (!dateRef) throw new Error(`RemNote gave no daily document for ${dayjs(nextRepDate).format('MMMM D, YYYY')}.`);
       const initialPriority = Math.min(100, Math.max(0, rawInitialPriority));
       const todayRef =
         firstRepIsToday ? dateRef : await getDailyDocReferenceForDate(plugin, new Date());
@@ -1152,7 +1161,10 @@ export async function initIncrementalRem(plugin: ReactRNPlugin, rem: PluginRem, 
       // getDailyDoc race the comment above describes.
       const firstAddedRef = hasExistingHistory ? await firstAddedReference(plugin, dismissedHistory, todayRef) : todayRef;
 
-      if (!isAlreadyIncremental) await rem.addPowerup(powerupCode); // FORK (2026-12-23): handTagged
+      if (!isAlreadyIncremental) { // FORK (2026-12-23): handTagged
+        await rem.addPowerup(powerupCode);
+        tagged = true;
+      }
 
       // Inherit Rotation from closest incremental ancestor, or default to "Default".
       // Resolved before the slot-write batch so the value is also in scope for the
@@ -1181,7 +1193,7 @@ export async function initIncrementalRem(plugin: ReactRNPlugin, rem: PluginRem, 
 
       // Build history: dismissed history (if any) + madeIncremental marker
       const historyWithMarker = [
-        ...(dismissedHistory || []),
+        ...dismissedHistory,
         madeIncrementalMarker,
       ];
 
@@ -1215,7 +1227,10 @@ export async function initIncrementalRem(plugin: ReactRNPlugin, rem: PluginRem, 
         slotWrites.push(writeRawPdfState(rem, powerupCode, carriedPdfState));
       }
 
-      await Promise.all(slotWrites);
+      // FORK (2026-12-26): all of them to their end, so that nothing lands after the clean-up in the catch below.
+      for (const write of await Promise.allSettled(slotWrites)) if (write.status === 'rejected') throw write.reason;
+      written = true;
+      await dismissed.letGo(); // FORK (2026-12-26): the old history stands in its new place
 
       // Band sync for the initial priority. Deliberately NOT routed through
       // setIncRemPriority: the priority slot write above belongs in the parallel
@@ -1280,6 +1295,17 @@ export async function initIncrementalRem(plugin: ReactRNPlugin, rem: PluginRem, 
         plugin.storage.setSession('pendingInheritanceCascade', rem._id).catch(console.error);
         triggeredCascade = true;
       }
+    } catch (error) {
+      // FORK (2026-12-26): RemNote refused a call. Said here, once for every way in (none of the callers says
+      // it), and thrown on. The Rem is left as it was: the tag put on above goes again, and an old history is
+      // still on its Dismissed tag. One tagged by hand keeps its tag, and its caller reports it.
+      console.error('[initIncrementalRem] failed', rem._id, written ? 'after it was written' : 'not made incremental', error);
+      if (tagged && !written) await rem.removePowerup(powerupCode).catch(() => undefined);
+      if (!written && !options?.handTagged) {
+        const name = (await plugin.richText.toString(rem.text ?? []).catch(() => '')).trim().slice(0, 60);
+        await sayNotSaved(plugin, `“${name || rem._id}” could not be made incremental. Please try again.`, error);
+      }
+      throw error;
     } finally {
       // Only clear the flag if no cascade was triggered.
       // If cascade IS pending, leave the flag up — the cascade tracker will clear it.

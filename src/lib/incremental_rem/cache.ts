@@ -9,7 +9,9 @@ import {
   persistIncRemStore,
   snapshotIncRemDirtySet,
   takeMarkedSinceCatchUp, // FORK (2026-12-23, R-061)
+  markAgainForCatchUp, // FORK (2026-12-26)
 } from './persistence';
+import { keepHistoryOfUntagged } from '../dismissed'; // FORK (2026-12-26)
 import { isSuperLightMode } from '../super_light';
 import { isOperationSuppressed } from '../operation_suppression'; // FORK (2026-12-23, R-061)
 
@@ -555,6 +557,12 @@ async function loadIncRems(plugin: ReactRNPlugin, opts?: { forceCold?: boolean }
 let updatedAtWhenRead = new Map<string, number>();
 let loadsRunning = 0;
 let catchUpRunning = false;
+/**
+ * (2026-12-26) The date and priority the last pass wrote, by Rem. The answer row's frame reads the whole list,
+ * changes its own item and writes the list back; the lock above covers one frame. A pass that wrote in
+ * between was undone, and as it had noted those Rems as read, no later pass looked at them again.
+ */
+let writtenByLastPass = new Map<string, Pick<SlimIncRem, 'nextRepDate' | 'priority'>>();
 
 /** A history entry this young may belong to a write still under way in another frame. */
 const CATCH_UP_IN_FLIGHT_MS = 60_000;
@@ -569,37 +577,70 @@ export async function catchUpIncRemCache(plugin: RNPlugin, why: string): Promise
   if (!knownIncRemIdsPopulated || loadsRunning > 0 || catchUpRunning) return;
   catchUpRunning = true;
   const startedAt = Date.now();
+  // (2026-12-26) Taken off the list of marks and not dealt with yet. A mark is the only sign of a property row
+  // edited by hand, so what is left here goes back for the next pass, also when this one fails.
+  let marked = new Set<string>();
   try {
     if ((await isSuperLightMode(plugin)) || (await isOperationSuppressed(plugin))) return;
 
     // The cached ids first and the tagged Rems second: a Rem made incremental in between is then
     // read, never taken for one that has lost its tag.
-    const cachedIds = new Set(
-      ((await plugin.storage.getSession<SlimIncRem[]>(allIncrementalRemSlimKey)) || []).map((r) => r.remId)
-    );
+    const slim = (await plugin.storage.getSession<SlimIncRem[]>(allIncrementalRemSlimKey)) || [];
+    const cachedIds = new Set(slim.map((r) => r.remId));
+    const undone = new Set<string>(); // what the last pass wrote and is not there any more
+    for (const r of slim) {
+      const w = writtenByLastPass.get(r.remId);
+      if (w && (w.nextRepDate !== r.nextRepDate || w.priority !== r.priority)) undone.add(r.remId);
+    }
     const powerup = await plugin.powerup.getPowerupByCode(powerupCode);
     const tagged = (await powerup?.taggedRem()) || [];
     if (tagged.length === 0) return; // RemNote is not ready; not a knowledge base without any
 
-    const marked = takeMarkedSinceCatchUp();
+    marked = takeMarkedSinceCatchUp();
     const toRead = tagged.filter(
-      (rem) => !cachedIds.has(rem._id) || marked.has(rem._id) || rem.updatedAt !== updatedAtWhenRead.get(rem._id)
+      (rem) =>
+        !cachedIds.has(rem._id) ||
+        marked.has(rem._id) ||
+        undone.has(rem._id) ||
+        rem.updatedAt !== updatedAtWhenRead.get(rem._id)
     );
 
     // Cached and no longer tagged: asked one by one, so that a list RemNote cut short removes nothing.
     const taggedIds = new Set(tagged.map((rem) => rem._id));
     const missing = [...cachedIds].filter((id) => !taggedIds.has(id));
     const gone = new Set<string>();
+    const unsaved = new Set<string>();
     await mapWithConcurrency(missing, LOAD_CONCURRENCY, async (id) => {
       const rem = await plugin.rem.findOne(id);
-      if (!rem || !(await rem.hasPowerup(powerupCode))) gone.add(id);
+      if (rem && (await rem.hasPowerup(powerupCode))) return;
+      // (2026-12-26) Changed on this device: its tag may have gone while the change listener stood down for a
+      // job, and then nobody has kept its history. The entry stays until that is done.
+      if (rem && marked.has(id)) {
+        try {
+          await keepHistoryOfUntagged(plugin, rem);
+        } catch (err) {
+          console.warn('[IncRem Cache] could not keep the history of a Rem that lost its tag', id, err);
+          unsaved.add(id);
+          return;
+        }
+      }
+      gone.add(id);
     });
 
     const fresh = await readIncRems(plugin, toRead);
     if (loadsRunning > 0) return; // a full load started meanwhile and will replace everything
+    const readIds = new Set(fresh.map((r) => r.remId));
+    // (2026-12-26) Nothing to compare: the whole list (~8 MB) stays where it is.
+    if (fresh.length === 0 && gone.size === 0) {
+      marked = new Set(toRead.map((rem) => rem._id).filter((id) => marked.has(id)));
+      unsaved.forEach((id) => marked.add(id));
+      writtenByLastPass = new Map();
+      return;
+    }
 
     const startOfToday = new Date().setHours(0, 0, 0, 0);
     const underWay = new Set<string>();
+    const writes: typeof writtenByLastPass = new Map(); // (2026-12-26)
     let updated = 0;
     let added = 0;
     let removed = 0;
@@ -612,8 +653,14 @@ export async function catchUpIncRemCache(plugin: RNPlugin, why: string): Promise
           underWay.add(entry.remId); // written here just now, after our read: the cache is ahead
           continue;
         }
+        // (2026-12-26) Taken off the list while this pass was reading it: dismissed here. It stays off.
+        if (!old && cachedIds.has(entry.remId)) {
+          underWay.add(entry.remId);
+          continue;
+        }
         if (old && sameEntry(old, entry, startOfToday)) continue;
         changes.set(entry.remId, entry);
+        writes.set(entry.remId, toSlim(entry));
         if (old) updated++;
         else added++;
       }
@@ -625,7 +672,11 @@ export async function catchUpIncRemCache(plugin: RNPlugin, why: string): Promise
       return changes;
     });
 
-    const readIds = new Set(fresh.map((r) => r.remId));
+    writtenByLastPass = writes;
+    marked = new Set(
+      toRead.map((rem) => rem._id).filter((id) => marked.has(id) && (!readIds.has(id) || underWay.has(id)))
+    );
+    unsaved.forEach((id) => marked.add(id));
     for (const rem of toRead) {
       if (readIds.has(rem._id) && !underWay.has(rem._id) && typeof rem.updatedAt === 'number') {
         updatedAtWhenRead.set(rem._id, rem.updatedAt);
@@ -642,6 +693,7 @@ export async function catchUpIncRemCache(plugin: RNPlugin, why: string): Promise
   } catch (err) {
     console.warn('[IncRem Cache] catching up failed; the next pass tries again', err);
   } finally {
+    markAgainForCatchUp(marked); // (2026-12-26)
     catchUpRunning = false;
   }
 }

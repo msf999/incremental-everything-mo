@@ -16,7 +16,7 @@ import {
 import { IncrementalRem, IncrementalRep, entryCountsForStats } from './types';
 import { FORK_FEATURES } from '../fork_gates';
 import { getIncrementalRemFromRem, registerInKnownHostIndexes } from './index';
-import { mergeHistoryFromDismissed } from '../dismissed';
+import { takeUpDismissedHistory } from '../dismissed'; // FORK (2026-12-26)
 import { readRawPdfState, writeRawPdfState, rekeyPdfStateForNewHost } from '../pdf_state';
 import { syncPriorityBand } from '../priority_bands';
 import { safeRemTextToString } from '../pdfUtils';
@@ -436,10 +436,10 @@ async function writeDestination(
   // The destination is about to become Incremental, so a previous life of its
   // own (dismissed history + the reading state parked alongside it) has to be
   // merged in, exactly as initIncrementalRem does — otherwise adding the
-  // powerup here would strand it. mergeHistoryFromDismissed removes the
-  // Dismissed powerup, so its reading state is read first.
+  // powerup here would strand it. FORK (2026-12-26): the Dismissed powerup goes
+  // last, once the destination holds the history that goes with it (letGo below).
   const destinationDismissedPdfState = await readRawPdfState(destination, dismissedPowerupCode);
-  const destinationHistory = await mergeHistoryFromDismissed(plugin, destination);
+  const { history: destinationHistory, letGo } = await takeUpDismissedHistory(plugin, destination);
   mark('dismissed history revived');
 
   // ---- 3. Compose the moved history ------------------------------------
@@ -550,6 +550,7 @@ async function writeDestination(
   }
 
   await Promise.all(slotWrites);
+  await letGo(); // FORK (2026-12-26)
   mark('destination written');
 }
 

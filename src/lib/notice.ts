@@ -118,3 +118,16 @@ export function registerNoticeHost(plugin: RNPlugin) {
     await busy;
   });
 }
+
+/**
+ * FORK (2026-12-26): says that something the user did was not saved. A notice and not a toast: RemNote shows
+ * one toast of a plugin every ten seconds and drops the others, and this one must not be missed.
+ */
+export async function sayNotSaved(plugin: RNPlugin, message: string, error?: unknown): Promise<void> {
+  await showNotice(plugin, {
+    title: 'Not saved',
+    message,
+    detail: error === undefined ? undefined : error instanceof Error ? error.message : String(error),
+    tone: 'error',
+  }).catch((e) => console.error('[Notice] could not say', message, e));
+}

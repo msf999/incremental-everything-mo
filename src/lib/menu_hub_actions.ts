@@ -38,7 +38,8 @@ export async function toggleIncrementalRem(plugin: Plugin, remId: string) {
     return;
   }
   if (!(await confirmNoDuplicateSource(plugin as ReactRNPlugin, [rem])).length) return;
-  await initIncrementalRem(plugin as ReactRNPlugin, rem);
+  // FORK (2026-12-26): a failure is said by initIncrementalRem.
+  if (!(await initIncrementalRem(plugin as ReactRNPlugin, rem).then(() => true, () => false))) return;
   await plugin.app.toast('✅ Tagged as Incremental Rem');
   // Clear stale session storage to prevent a race with the widget context.
   await plugin.storage.setSession('priorityPopupTargetRemId', undefined);

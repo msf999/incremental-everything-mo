@@ -14,7 +14,8 @@ import { runIncRemCreateTail, IncRemCreateTailJob } from '../lib/highlightAction
 import { shouldUseLightMode } from '../lib/mobileUtils';
 import { runReviewJob, ReviewJob, IncRemCacheChanges, noteReviewJobsPickedUp, noteReviewJobFinished } from '../lib/incremental_rem/review_jobs'; // FORK: the two note* marks
 import { runIncRemTransferTail, IncRemTransferTailJob } from '../lib/incremental_rem/transfer';
-import { showNotice } from '../lib/notice';
+import { sayNotSaved, showNotice } from '../lib/notice'; // FORK (2026-12-26): sayNotSaved
+import { addDays } from '../lib/calendar_days'; // FORK (2026-12-26)
 import { safeRemTextToString } from '../lib/pdfUtils'; // FORK (2026-12-25)
 import { pendingBatchJobs, ReadAloudJob, runReadAloudJob } from '../lib/read_aloud';
 import { runUpscaleJob, UpscaleJob } from '../lib/upscale_image';
@@ -437,6 +438,7 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
         );
       } catch (err) {
         console.error('[Tracker] pendingPrioritySave (batch) failed:', err);
+        void sayNotSaved(plugin, 'Not all of the new priorities could be saved. Please look at them again.', err); // FORK (2026-12-26)
       } finally {
         prioritySaveRunning = false;
         incRemBatchActive = false;
@@ -499,6 +501,7 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
       console.log('[Tracker] pendingPrioritySave complete for remId:', job.remId);
     } catch (err) {
       console.error('[Tracker] pendingPrioritySave failed:', err);
+      void sayNotSaved(plugin, 'The new priority could not be saved. Please try again.', err); // FORK (2026-12-26)
     } finally {
       prioritySaveRunning = false;
       incRemBatchActive = false; // non-reactive clear — does NOT re-trigger plugin.track()
@@ -541,6 +544,7 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
       const { updateIncrementalRemCache } = await import('../lib/incremental_rem/cache');
 
       const patchedIncRems: import('../lib/incremental_rem/types').IncrementalRem[] = [];
+      let notSaved = 0; // FORK (2026-12-26)
 
       for (const remId of job.remIds) {
         const rem = await plugin.rem.findOne(remId);
@@ -561,7 +565,7 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
         const incRem = await getIncrementalRemFromRem(plugin as any, rem);
         if (!incRem) continue;
 
-        const newNextRepDate = Date.now() + job.interval * 1000 * 60 * 60 * 24;
+        const newNextRepDate = addDays(Date.now(), job.interval); // FORK (2026-12-26)
         const scheduledDate = incRem.nextRepDate || Date.now();
         const actualDate = Date.now();
         const daysDifference = (actualDate - scheduledDate) / (1000 * 60 * 60 * 24);
@@ -609,6 +613,7 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
         // FORK (2026-11-15, review 3 #4): a failed save gets no cache patch (the #9 class).
         if (!saved) {
           console.error('[Tracker] intervalBatchSave: the schedule was NOT saved', remId);
+          notSaved++;
           continue;
         }
 
@@ -652,9 +657,14 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
         await plugin.storage.setSession('pendingInheritanceCascade', job.remIds);
       }
 
+      // FORK (2026-12-26): the popup is long gone, so nothing else can say so.
+      if (notSaved > 0) {
+        void sayNotSaved(plugin, notSaved === 1 ? 'The new date of one Rem could not be saved. Please try again.' : `The new dates of ${notSaved} Rems could not be saved. Please try again.`);
+      }
       console.log('[Tracker] intervalBatchSave complete');
     } catch (err) {
       console.error('[Tracker] intervalBatchSave failed:', err);
+      void sayNotSaved(plugin, 'The new priority and date could not all be saved. Please look at them again.', err); // FORK (2026-12-26)
     } finally {
       intervalBatchSaveRunning = false;
       incRemBatchActive = false;
@@ -1116,6 +1126,7 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
       }
     } catch (err) {
       console.error('[Tracker] deltaQueue failed:', err);
+      void sayNotSaved(plugin, 'The new priority could not be saved. Please try again.', err); // FORK (2026-12-26)
     } finally {
       deltaQueueRunning = false;
       incRemBatchActive = false;

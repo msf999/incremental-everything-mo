@@ -74,6 +74,7 @@ import { addToIncrementalHistory, addDismissalToIncrementalHistory } from '../hi
 import { stampNoteAndContext, consumePendingReviewNote, setPendingReviewNote, buildRepContext } from '../history_notes'; // FORK: setPendingReviewNote
 import { recordIncRemRep } from '../queue_session';
 import { transferToDismissed } from '../dismissed';
+import { addDays } from '../calendar_days'; // FORK (2026-12-26)
 import { handleCardPriorityInheritance } from '../card_priority/card_priority_inheritance';
 import { applySchedulerChoice } from '../scheduler_choice';
 import { SchedulerChoice } from '../scheduler_core';
@@ -184,7 +185,7 @@ export type IncRemCacheChanges = Map<string, IncrementalRem | null>;
 /** The next-rep date a 'new' job will write — also what the toasts show. */
 export const editorReviewNextRepDate = (
   job: Pick<EditorReviewJob, 'intervalDays' | 'overrideNextRepDate' | 'confirmedAt'>
-): number => job.overrideNextRepDate ?? job.confirmedAt + (job.intervalDays ?? 0) * 1000 * 60 * 60 * 24;
+): number => job.overrideNextRepDate ?? addDays(job.confirmedAt, job.intervalDays ?? 0); // FORK (2026-12-26): addDays
 
 /** A job id unique per click. */
 export const newReviewJobId = (remId: string): string =>
@@ -512,7 +513,7 @@ export async function runReviewJob(
         await applySchedulerChoice(plugin, rem, job.schedulerChoice);
       }
 
-      const nextRepDate = job.confirmedAt + job.intervalDays * 1000 * 60 * 60 * 24;
+      const nextRepDate = addDays(job.confirmedAt, job.intervalDays); // FORK (2026-12-26)
       const scheduledDate = incRem.nextRepDate;
       const daysDifference = (job.confirmedAt - scheduledDate) / (1000 * 60 * 60 * 24);
 

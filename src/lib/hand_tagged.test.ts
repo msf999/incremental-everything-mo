@@ -6,7 +6,7 @@ import { allIncrementalRemKey, dismissedPowerupCode, ieSettingsValuesKey, poweru
 import type { IncrementalRem } from './incremental_rem/types';
 import { OPERATION_ACTIVE_KEY } from './operation_suppression';
 
-const { fillIn, fillInAll, noteHandTagged, readHandTagged } = require('./hand_tagged') as typeof import('./hand_tagged');
+const { fillIn, fillInAll, forgetHandTagged, noteHandTagged, readHandTagged } = require('./hand_tagged') as typeof import('./hand_tagged');
 
 const DAY = 86400000;
 const NAMES: Record<string, string> = { priority: 'Priority', nextRepDate: 'Next Rep Date', rotation: 'Rotation', firstAdded: 'First Added' };
@@ -51,7 +51,7 @@ const plugin: any = {
     findMany: async (ids: string[]) => ids.filter((id) => rems.has(id)).map((id) => sdkRem(rems.get(id)!)),
   },
   powerup: {
-    getPowerupByCode: async (code: string) => ({ taggedRem: async () => [...rems.values()].filter((r) => r.tags.has(code)).map(sdkRem) }),
+    getPowerupByCode: async (code: string) => ({ _id: `tag ${code}`, taggedRem: async () => [...rems.values()].filter((r) => r.tags.has(code)).map(sdkRem) }),
   },
   richText: {
     toString: async (text: any[]) => text.filter((t) => typeof t === 'string').join(''),
@@ -79,7 +79,7 @@ describe('a Rem tagged #Incremental by hand', () => {
     rems = new Map();
     session = new Map([[allIncrementalRemKey, []]]);
     synced = new Map([[ieSettingsValuesKey, { 'default-priority': 40 }]]);
-    for (const slot of Object.keys(NAMES)) add(`slot ${slot}`, null, { text: [NAMES[slot]] });
+    for (const slot of Object.keys(NAMES)) add(`slot ${slot}`, `tag ${powerupCode}`, { text: [NAMES[slot]] });
     add('paper', null, {
       tags: new Set([powerupCode]),
       values: new Map([['priority', ['23']], ['rotation', ['every 2 weeks']], ['History', []], ['nextRepDate', [{ i: 'q', _id: 'day 2026-12-30' }]]]),
@@ -186,11 +186,13 @@ describe('a Rem tagged #Incremental by hand', () => {
     (global as any).setTimeout = (fn: () => void) => real(fn, 1);
     try {
       pasted('f', 'section');
-      session.set(OPERATION_ACTIVE_KEY, Date.now() + 25);
+      session.set(OPERATION_ACTIVE_KEY, Date.now() + 60_000); // the other job is at work …
       noteHandTagged(plugin, 'f');
-      await run(12);
+      await run();
       assert.equal(text('f', 'priority'), undefined);
-      await run(80);
+      session.set(OPERATION_ACTIVE_KEY, false); // … and done
+      for (let i = 0; i < 200 && text('f', 'priority') === undefined; i++) await run(10);
+      await run();
       assert.equal(text('f', 'priority'), '23');
       // Undone by the user: it stays undone.
       rems.get('f')!.values.clear();
@@ -198,8 +200,40 @@ describe('a Rem tagged #Incremental by hand', () => {
       noteHandTagged(plugin, 'f');
       await run();
       assert.equal(text('f', 'priority'), undefined);
+      // The tag taken off and put on once more is a new start (2026-12-26).
+      forgetHandTagged('f');
+      noteHandTagged(plugin, 'f');
+      for (let i = 0; i < 200 && text('f', 'priority') === undefined; i++) await run(10);
+      await run();
+      assert.equal(text('f', 'priority'), '23');
     } finally {
       global.setTimeout = real;
     }
+  });
+
+  it('is filled in although another tag gives it a property called Priority', async () => {
+    pasted('t', 'section');
+    // A to-do tag of the user's own, with a property "Priority" that has a value on this Rem.
+    add('todo priority', 'tag todo', { text: ['Priority'] });
+    add('t/todo', 't', { text: [{ i: 'q', _id: 'todo priority' }], backText: ['High'] });
+    assert.deepEqual(await fillIn(plugin, ['t']), { filled: 1, failed: 0 });
+    assert.equal(text('t', 'priority'), '23');
+  });
+
+  it('is tried again later when RemNote gave no daily document', async () => {
+    pasted('n', 'section');
+    const getDailyDoc = plugin.date.getDailyDoc;
+    const say = [console.warn, console.error];
+    console.warn = console.error = () => undefined;
+    plugin.date.getDailyDoc = async () => undefined;
+    try {
+      assert.deepEqual(await fillIn(plugin, ['n']), { filled: 0, failed: 1 });
+    } finally {
+      plugin.date.getDailyDoc = getDailyDoc;
+      [console.warn, console.error] = say;
+    }
+    assert.equal(text('n', 'priority'), undefined);
+    assert.deepEqual(await fillInAll(plugin), { filled: 1, failed: 0 });
+    assert.equal(text('n', 'priority'), '23');
   });
 });

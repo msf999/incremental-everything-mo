@@ -142,6 +142,11 @@ export function takeMarkedSinceCatchUp(): Set<RemId> {
   return marked;
 }
 
+/** FORK (2026-12-26): puts back the marks a pass took and could not act on, for the next one. */
+export function markAgainForCatchUp(ids: Iterable<RemId>): void {
+  for (const id of ids) markedSinceCatchUp.add(id);
+}
+
 /** Merges this realm's pending ids into the stored set (never overwrites it). */
 export async function flushIncRemDirtySet(plugin: RNPlugin): Promise<void> {
   if (pendingDirty.size === 0) return;

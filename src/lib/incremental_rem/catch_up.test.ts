@@ -6,7 +6,9 @@
 import '../sdk_test_env';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { catchUpIncRemCache, dropIncRemFromCache, loadIncrementalRemCache, updateIncrementalRemCache } from './cache';
+import {
+  catchUpIncRemCache, dropIncRemFromCache, loadIncrementalRemCache, removeIncrementalRemCache, updateIncrementalRemCache,
+} from './cache';
 import { markIncRemDirty, takeMarkedSinceCatchUp } from './persistence';
 import { allIncrementalRemKey, allIncrementalRemSlimKey } from '../consts';
 import { OPERATION_ACTIVE_KEY } from '../operation_suppression';
@@ -230,6 +232,86 @@ describe('the Incremental Rem cache catches up', () => {
     await dropIncRemFromCache(w.plugin, 'rem1');
     assert.equal(w.cached().has('rem1'), false);
     assert.equal(w.slimIds().includes('rem1'), false);
+  });
+
+  // (2026-12-26, from the review of 2026-12-25)
+  it('does not fetch the whole list when there is nothing to change', async () => {
+    const w = makeWorld(200);
+    await loadAndPersist(w.plugin);
+    let whole = 0;
+    const get = w.plugin.storage.getSession;
+    w.plugin.storage.getSession = (k: string) => (k === allIncrementalRemKey && whole++, get(k));
+    await catchUpIncRemCache(w.plugin, 'test');
+    assert.equal(whole, 0);
+  });
+
+  const refuse = () => {
+    throw new Error('Plugin Error: RemNote refused');
+  };
+  const quietly = async (run: () => Promise<void>) => {
+    const say = [console.warn, console.error];
+    console.warn = console.error = () => undefined;
+    try {
+      await run();
+    } finally {
+      [console.warn, console.error] = say;
+    }
+  };
+
+  it('that failed leaves the next one what was edited by hand', async () => {
+    const w = makeWorld(20);
+    await loadAndPersist(w.plugin);
+    w.rems.get('rem5')!.priority = 3; // the Priority row edited by hand: the Rem's own time stands still …
+    markIncRemDirty(w.plugin, 'rem5'); // … but the listener has marked it
+    w.rems.get('rem9')!.tagged = false;
+    const findOne = w.plugin.rem.findOne;
+    w.plugin.rem.findOne = async () => refuse();
+    await quietly(() => catchUpIncRemCache(w.plugin, 'refused'));
+    w.plugin.rem.findOne = findOne;
+    await catchUpIncRemCache(w.plugin, 'the next one');
+    assert.equal(w.cached().has('rem9'), false);
+    assert.equal(w.cached().get('rem5')!.priority, 3);
+  });
+
+  it('… and so does one that could not read just that Rem', async () => {
+    const w = makeWorld(20);
+    await loadAndPersist(w.plugin);
+    w.rems.get('rem5')!.priority = 3;
+    markIncRemDirty(w.plugin, 'rem5');
+    w.hooks.onSlotRead = refuse;
+    await quietly(() => catchUpIncRemCache(w.plugin, 'refused'));
+    w.hooks.onSlotRead = undefined;
+    await catchUpIncRemCache(w.plugin, 'the next one');
+    assert.equal(w.cached().get('rem5')!.priority, 3);
+  });
+
+  it('does not bring back a Rem dismissed while it reads', async () => {
+    const w = makeWorld(20);
+    await loadAndPersist(w.plugin);
+    review(w.rems.get('rem5')!, 900, 1, 990); // changed since the load, and due
+    let once = true;
+    w.hooks.onSlotRead = async (id) => {
+      if (id !== 'rem5' || !once) return;
+      once = false;
+      w.rems.get('rem5')!.tagged = false; // Dismiss, as the plugin does it
+      await removeIncrementalRemCache(w.plugin, 'rem5');
+    };
+    await catchUpIncRemCache(w.plugin, 'test');
+    assert.equal(w.cached().has('rem5'), false);
+  });
+
+  it('is done again where another frame has written the list back from before it', async () => {
+    const w = makeWorld(20);
+    await loadAndPersist(w.plugin);
+    const before = [w.session.get(allIncrementalRemKey), w.session.get(allIncrementalRemSlimKey)];
+    review(w.rems.get('rem5')!, 900, NEXT + 9 * DAY, 2000); // reviewed on the phone
+    await catchUpIncRemCache(w.plugin, 'on the clock');
+    assert.equal(w.cached().get('rem5')!.nextRepDate, NEXT + 9 * DAY);
+    // The answer row read the list before this pass, changed its own item and writes it back now.
+    w.session.set(allIncrementalRemKey, before[0]);
+    w.session.set(allIncrementalRemSlimKey, before[1]);
+    await catchUpIncRemCache(w.plugin, 'on the clock');
+    assert.equal(w.cached().get('rem5')!.nextRepDate, NEXT + 9 * DAY);
   });
 });
 

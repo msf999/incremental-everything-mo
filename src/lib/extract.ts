@@ -205,15 +205,24 @@ export const createExtract = async (
     // Make Incremental
     // Pass the explicit parent since the SDK cache may not yet reflect
     // `extractRem.setParent(rem)`
-    await initIncrementalRem(plugin, extractRem, {
-      explicitParentId: rem._id,
-      skipInitialCascade: options?.skipInitialCascade,
-    });
+    try {
+      await initIncrementalRem(plugin, extractRem, {
+        explicitParentId: rem._id,
+        skipInitialCascade: options?.skipInitialCascade,
+      });
+    } catch {
+      // FORK (2026-12-26): it has said so. The next try makes a new extract, so the half-made one goes.
+      await extractRem.remove().catch(() => undefined);
+      return undefined;
+    }
     // 4. Locate and Modify
     const r_start = Math.min(selection.range.start, selection.range.end);
 
-    const frontText = rem.text || [];
-    const backText = rem.backText || [];
+    // FORK (2026-12-26): the line as it is NOW. Making the extract takes about a second, and what was typed
+    // in the line meanwhile was overwritten with the line as it had been read before.
+    const lineNow = (await plugin.rem.findOne(rem._id)) ?? rem;
+    const frontText = lineNow.text || [];
+    const backText = lineNow.backText || [];
 
     // Plain text extractor — non-text nodes (i:'q' pins etc.) contribute empty
     // string. This gives us text-only positions that are immune to RemNote's
@@ -246,6 +255,9 @@ export const createExtract = async (
     } else if (posInBack >= 0) {
       isBack = true;
       sect_r_start = posInBack;
+    } else if (rtPlainStr(rem.text || []).includes(selStr) || rtPlainStr(rem.backText || []).includes(selStr)) {
+      // FORK (2026-12-26): the words were in the line and have been changed since: nothing to mark there.
+      return extractRem;
     } else {
       // Last resort: use r_start directly (may still be slightly off for rems
       // with pins)
@@ -330,12 +342,14 @@ export const createExtract = async (
     // Single outer flag bracket for the entire batch — each initIncrementalRem
     // skips its own flag management so the flag stays UP for the whole loop.
     await plugin.storage.setSession('plugin_operation_active', true);
+    // FORK (2026-12-26): one Rem that RemNote refuses (it has been said) does not end the batch.
+    const made: PluginRem[] = [];
     try {
       for (const rem of rems) {
         await initIncrementalRem(plugin, rem, {
           skipFlagManagement: true,
           skipInitialCascade: options?.skipInitialCascade,
-        });
+        }).then(() => void made.push(rem), () => undefined);
       }
     } finally {
       // Normally we DON'T clear the flag here — each initIncrementalRem fires
@@ -346,11 +360,11 @@ export const createExtract = async (
       // intervalBatchSave fires the real cascade), no cascade runs to clear the
       // flag — so we must clear it here ourselves. Also clear defensively if no
       // rems were processed (e.g., empty selection).
-      if (rems.length === 0 || options?.skipInitialCascade) {
+      if (made.length === 0 || options?.skipInitialCascade) {
         await plugin.storage.setSession('plugin_operation_active', false);
       }
     }
-    return rems;
+    return made;
   } else {
     // WebReader or other reader selection — fall back to addHighlight +
     // initIncrementalRem. Note: PDF iframe selections are unreachable here
@@ -360,9 +374,9 @@ export const createExtract = async (
     if (!highlight) {
       return;
     }
-    await initIncrementalRem(plugin, highlight, {
+    // FORK (2026-12-26): a failure has been said by initIncrementalRem; the highlight stays.
+    return initIncrementalRem(plugin, highlight, {
       skipInitialCascade: options?.skipInitialCascade,
-    });
-    return highlight;
+    }).then(() => highlight, () => undefined);
   }
 };

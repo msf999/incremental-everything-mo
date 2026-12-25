@@ -19,6 +19,7 @@ import {
 } from './scheduler_core';
 import { getIESetting } from './settings';
 import { ignoreSameDayReviewsId } from './consts';
+import { addDays } from './calendar_days'; // FORK (2026-12-26)
 dayjs.extend(relativeTime);
 
 function removeResponsesBeforeEarlyResponses(history: IncrementalRep[]) {
@@ -211,7 +212,7 @@ export async function getNextSpacingDateForRem(
       curveFirstInterval: schedulerInfo.settings.curveFirstInterval,
       curveMaxInterval: schedulerInfo.settings.curveMaxInterval,
     });
-    newNextRepDate = Date.now() + newInterval * 1000 * 60 * 60 * 24;
+    newNextRepDate = addDays(Date.now(), newInterval); // FORK (2026-12-26): days, not 24 hours each
   }
 
   // Calculate if review was early/late and by how many days
@@ -291,14 +292,15 @@ export async function getNextSpacingDateForRem(
  * its last). Each goes before the caller's last entry when it is older than that entry, after
  * it otherwise — and then the new last entry carries the next-rep stamp, the invariant
  * `getIncrementalRemFromRem` falls back on. Never throws: a slot it cannot read changes nothing.
+ * `raw` is what the slot holds now (2026-12-26: read by the caller, which puts it back if need be).
  */
-async function keepPriorityChangesWrittenMeanwhile(
-  rem: PluginRem,
+function keepPriorityChangesWrittenMeanwhile(
+  remId: string,
+  raw: string | undefined,
   history: IncrementalRep[],
   newNextRepDate: number
-): Promise<IncrementalRep[]> {
+): IncrementalRep[] {
   try {
-    const raw = await rem.getPowerupProperty(powerupCode, repHistorySlotCode);
     const parsed = raw ? tryParseJson(raw) : null;
     if (!Array.isArray(parsed)) return history;
     const known = new Set(history.map((e) => `${e?.eventType ?? ''}|${e?.date}`));
@@ -322,15 +324,20 @@ async function keepPriorityChangesWrittenMeanwhile(
     }
     console.log(
       `[updateSRSDataForRem] kept ${meanwhile.length} priority change(s) recorded while the review was computed`,
-      rem._id
+      remId
     );
     return merged;
   } catch (e) {
-    console.warn('[updateSRSDataForRem] could not re-read the History slot before writing', rem._id, e);
+    console.warn('[updateSRSDataForRem] could not make out the History slot before writing', remId, e);
     return history;
   }
 }
 
+/**
+ * FORK: resolves with the history as written, or null when the review was NOT saved — for whatever reason,
+ * a call RemNote refused included (2026-12-26). It does not throw: every caller checks for null, keeps the
+ * item where it is and tells the user, and none of them expected an exception.
+ */
 export async function updateSRSDataForRem(
   plugin: RNPlugin,
   remId: string,
@@ -339,7 +346,7 @@ export async function updateSRSDataForRem(
   /** The rem, when the caller already holds it — saves a findOne. */
   remInHand?: PluginRem
 ): Promise<IncrementalRep[] | null> {
-  const rem = remInHand ?? (await plugin.rem.findOne(remId));
+  const rem = remInHand ?? (await plugin.rem.findOne(remId).catch(() => undefined));
   console.log('updating srs data for rem', remId, newNextRepDate, newHistory);
   console.log('next rep due in ', dayjs(newNextRepDate).fromNow());
   if (!rem) {
@@ -347,7 +354,10 @@ export async function updateSRSDataForRem(
     return null;
   }
   const date = new Date(newNextRepDate);
-  const dateReference = await getDailyDocReferenceForDate(plugin, date);
+  const dateReference = await getDailyDocReferenceForDate(plugin, date).catch((error) => {
+    console.error('[updateSRSDataForRem] RemNote refused the daily document', error); // FORK (2026-12-26)
+    return undefined;
+  });
   if (!dateReference) {
     console.error(
       '[updateSRSDataForRem] failed to create date reference — review NOT saved',
@@ -375,15 +385,37 @@ export async function updateSRSDataForRem(
   // read are put back. What remains is a write landing inside this one round trip. (Every
   // caller adds to the history it read; the Repetition History popup's deletions are written
   // by its own `persist`, not here, so nothing deleted on purpose comes back.)
+  // (2026-12-26) The date is read with it: both are put back when one of the writes below fails.
+  const [historyBefore, dateBefore] = await Promise.all([
+    rem.getPowerupProperty(powerupCode, repHistorySlotCode).catch(() => undefined),
+    rem.getPowerupPropertyAsRichText(powerupCode, nextRepDateSlotCode).catch(() => undefined),
+  ]);
   if (stampedHistory.length > 0) {
-    stampedHistory = await keepPriorityChangesWrittenMeanwhile(rem, stampedHistory, newNextRepDate);
+    stampedHistory = keepPriorityChangesWrittenMeanwhile(rem._id, historyBefore, stampedHistory, newNextRepDate);
   }
 
   // Set flag to indicate plugin is making the update (prevents manual date reset detection)
   await plugin.storage.setSession('plugin_updating_srs_data', true);
 
-  await rem.setPowerupProperty(powerupCode, nextRepDateSlotCode, dateReference);
-  await rem.setPowerupProperty(powerupCode, repHistorySlotCode, [JSON.stringify(stampedHistory)]);
+  // FORK (2026-12-26): both in one go, and both or neither. Upstream writes the date and then the history.
+  // When the second was refused, or this frame went with the queue between the two, the next date had moved
+  // with no review recorded: the row said "Already reviewed", and nothing said that the review was lost. What
+  // RemNote has been sent it carries out, also for a frame that is gone.
+  const [dateWrite, historyWrite] = await Promise.allSettled([
+    rem.setPowerupProperty(powerupCode, nextRepDateSlotCode, dateReference),
+    rem.setPowerupProperty(powerupCode, repHistorySlotCode, [JSON.stringify(stampedHistory)]),
+  ]);
+  if (dateWrite.status === 'rejected' || historyWrite.status === 'rejected') {
+    console.error('[updateSRSDataForRem] RemNote refused a write — review NOT saved', remId, dateWrite, historyWrite);
+    const putBack = (slot: string, value: Parameters<PluginRem['setPowerupProperty']>[2]) =>
+      rem.setPowerupProperty(powerupCode, slot, value).catch((error) =>
+        console.error('[updateSRSDataForRem] could not put back', slot, remId, error)
+      );
+    if (dateWrite.status === 'fulfilled' && dateBefore) await putBack(nextRepDateSlotCode, dateBefore);
+    if (historyWrite.status === 'fulfilled' && historyBefore) await putBack(repHistorySlotCode, [historyBefore]);
+    await plugin.storage.setSession('plugin_updating_srs_data', false);
+    return null;
+  }
 
   // Clear flag after a delay longer than the GlobalRemChanged debounce (1000ms)
   // to prevent false-positive manual date reset detection.

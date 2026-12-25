@@ -3,7 +3,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { calendarDaysUntil, daysAwayText, inDaysText } from './calendar_days';
+import { addDays, calendarDaysUntil, daysAwayText, inDaysText } from './calendar_days';
 
 const at = (y: number, m: number, d: number, h = 0, min = 0) => new Date(y, m - 1, d, h, min).getTime();
 
@@ -52,5 +52,29 @@ describe('days until a next review', () => {
     assert.equal(inDaysText(at(2026, 3, 1), now), 'in 59 days');
     assert.equal(inDaysText(at(2026, 4, 1), now), 'in 3 months');
     assert.equal(inDaysText(at(2028, 7, 1), now), 'in 2.5 years');
+  });
+});
+
+describe('a date some days on', () => {
+  it('is that many calendar days away at any hour, also where the clocks change in between', () => {
+    const zone = process.env.TZ;
+    try {
+      for (const tz of ['Australia/Sydney', 'Europe/Berlin', 'Asia/Muscat']) {
+        process.env.TZ = tz;
+        for (let i = 0; i < 366; i++) {
+          for (const [h, min] of [[0, 30], [12, 0], [23, 30]]) {
+            const now = new Date(2026, 6, 1 + i, h, min).getTime();
+            for (const n of [0, 1, 10, 45]) assert.equal(calendarDaysUntil(addDays(now, n), now), n, `${tz}, ${new Date(now)}`);
+          }
+        }
+      }
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
+  });
+
+  it('counts part of a day in hours', () => {
+    assert.equal(addDays(0, 0.5), 43_200_000);
   });
 });

@@ -47,7 +47,11 @@ export const tryParseJson = (x: any) => {
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export async function getDailyDocReferenceForDate(plugin: RNPlugin, date: Date) {
-  const dailyDoc = await plugin.date.getDailyDoc(date);
+  // FORK (2026-12-26): asked once more when there is none. RemNote makes a missing daily document at the
+  // first question, and two questions at the same moment can leave one of them without an answer. No
+  // document means no date, and so no review saved and no Rem made incremental.
+  const dailyDoc =
+    (await plugin.date.getDailyDoc(date)) ?? (await sleep(150), await plugin.date.getDailyDoc(date));
   if (!dailyDoc) {
     return;
   }

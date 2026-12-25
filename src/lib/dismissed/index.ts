@@ -1,14 +1,16 @@
 import { RNPlugin, PluginRem } from '@remnote/plugin-sdk';
 import {
+    allIncrementalRemKey, // FORK (2026-12-26)
+    pendingIncRemTransferTailKey, // FORK (2026-12-26)
     powerupCode,
     dismissedPowerupCode,
     dismissedHistorySlotCode,
     dismissedDateSlotCode,
 } from '../consts';
 import { transferPdfState } from '../pdf_state';
-import { IncrementalRep } from '../incremental_rem/types';
+import { entryCountsForStats, IncrementalRep } from '../incremental_rem/types'; // FORK (2026-12-26): the first
 import { tryParseJson, getDailyDocReferenceForDate } from '../utils';
-import { stampNoteAndContext } from '../history_notes';
+import { setPendingReviewNote, stampNoteAndContext } from '../history_notes'; // FORK (2026-12-26): the first
 
 /**
  * Check if a Rem has the dismissed powerup.
@@ -25,14 +27,17 @@ export async function hasDismissedHistory(plugin: RNPlugin, rem: PluginRem): Pro
 export async function getDismissedHistoryFromRem(
     plugin: RNPlugin,
     rem: PluginRem
-): Promise<{ history: IncrementalRep[]; dismissedDate: number | null } | null> {
+): Promise<{ history: IncrementalRep[]; dismissedDate: number | null; unreadable: boolean } | null> {
     const hasPowerup = await rem.hasPowerup(dismissedPowerupCode);
     if (!hasPowerup) {
         return null;
     }
 
     const historyRaw = await rem.getPowerupProperty(dismissedPowerupCode, dismissedHistorySlotCode);
-    const history: IncrementalRep[] = tryParseJson(historyRaw) || [];
+    const parsed = tryParseJson(historyRaw);
+    const history: IncrementalRep[] = Array.isArray(parsed) ? parsed : [];
+    // FORK (2026-12-26): there is a text and it is no history. Taken for "none", it went with its tag.
+    const unreadable = !Array.isArray(parsed) && !!String(historyRaw ?? '').trim();
 
     // Get dismissed date - we need to parse it from the DATE property reference
     const dismissedDateRef = await rem.getPowerupProperty(dismissedPowerupCode, dismissedDateSlotCode);
@@ -44,8 +49,11 @@ export async function getDismissedHistoryFromRem(
         dismissedDate = dismissedDateRef;
     }
 
-    return { history, dismissedDate };
+    return { history, dismissedDate, unreadable };
 }
+
+/** FORK (2026-12-26): what tells two history entries apart. */
+const entryKey = (entry: IncrementalRep) => `${entry?.date}|${entry?.eventType ?? ''}`;
 
 /**
  * Transfer history from an Incremental Rem to the dismissed powerup.
@@ -82,25 +90,14 @@ export async function transferToDismissed(
     // Add the dismissed marker to the history
     const historyWithMarker = [...history, dismissedMarker];
 
-    // Check if already has dismissed powerup (avoid duplicates)
-    const alreadyDismissed = await rem.hasPowerup(dismissedPowerupCode);
-
-    if (alreadyDismissed) {
-        // Merge histories: existing dismissed + new history with marker
-        const existing = await getDismissedHistoryFromRem(plugin, rem);
-        const mergedHistory = [...(existing?.history || []), ...historyWithMarker];
-        await rem.setPowerupProperty(dismissedPowerupCode, dismissedHistorySlotCode, [JSON.stringify(mergedHistory)]);
-    } else {
-        // Add dismissed powerup with history
-        await rem.addPowerup(dismissedPowerupCode);
-        await rem.setPowerupProperty(dismissedPowerupCode, dismissedHistorySlotCode, [JSON.stringify(historyWithMarker)]);
-
-        // Set dismissed date using daily doc reference
-        const now = new Date();
-        const dateRef = await getDailyDocReferenceForDate(plugin, now);
-        if (dateRef) {
-            await rem.setPowerupProperty(dismissedPowerupCode, dismissedDateSlotCode, dateRef);
-        }
+    // FORK (2026-12-26): stampNoteAndContext has moved the note typed on the item into the marker. When RemNote
+    // refuses one of the writes below, it is parked again: the caller says that nothing was saved, and the next
+    // try would be without it.
+    try {
+        await writeDismissedHistory(plugin, rem, historyWithMarker);
+    } catch (error) {
+        if (dismissedMarker.notes) await setPendingReviewNote(plugin, rem._id, dismissedMarker.notes);
+        throw error;
     }
 
     // Carry the PDF reading state (page, range, page history, active PDF) from
@@ -120,31 +117,91 @@ export async function transferToDismissed(
     }
 }
 
+/** FORK (2026-12-26): the writes of transferToDismissed. */
+async function writeDismissedHistory(
+    plugin: RNPlugin,
+    rem: PluginRem,
+    historyWithMarker: IncrementalRep[]
+): Promise<void> {
+    // Check if already has dismissed powerup (avoid duplicates)
+    const alreadyDismissed = await rem.hasPowerup(dismissedPowerupCode);
+
+    if (alreadyDismissed) {
+        // Merge histories: existing dismissed + new history with marker
+        const existing = await getDismissedHistoryFromRem(plugin, rem);
+        // FORK (2026-12-26): once each. A Dismiss that failed half-way and is pressed again, or an old
+        // history whose tag could not be taken off, brings here what is there already.
+        const known = new Set((existing?.history || []).map(entryKey));
+        const mergedHistory = [...(existing?.history || []), ...historyWithMarker.filter((e) => !known.has(entryKey(e)))];
+        await rem.setPowerupProperty(dismissedPowerupCode, dismissedHistorySlotCode, [JSON.stringify(mergedHistory)]);
+    } else {
+        // Add dismissed powerup with history
+        await rem.addPowerup(dismissedPowerupCode);
+        await rem.setPowerupProperty(dismissedPowerupCode, dismissedHistorySlotCode, [JSON.stringify(historyWithMarker)]);
+
+        // Set dismissed date using daily doc reference
+        // FORK (2026-12-26): not worth stopping for; the history above has the day in its last entry.
+        try {
+            const dateRef = await getDailyDocReferenceForDate(plugin, new Date());
+            if (dateRef) await rem.setPowerupProperty(dismissedPowerupCode, dismissedDateSlotCode, dateRef);
+        } catch (error) {
+            console.warn('[Dismissed] could not write the date of the dismissal', rem._id, error);
+        }
+    }
+}
+
 /**
- * Merge history from dismissed powerup into a new Incremental Rem.
- * This reads the dismissed history, removes the dismissed powerup, and returns
- * the history array to be used when initializing the Incremental Rem.
- * 
- * @param plugin RNPlugin instance
- * @param rem The Rem to check for dismissed history
- * @returns The merged history array, or empty array if no dismissed history
+ * FORK (2026-12-26, in place of upstream's mergeHistoryFromDismissed): the history a Rem kept from before it
+ * was dismissed, for making it incremental again.
+ *
+ * Upstream took the Dismissed tag off first, and RemNote takes the history with the tag: the only copy was
+ * then in memory. A missing daily document or one refused write later, all its reviews were gone, without a
+ * word. So the tag stays, and `letGo` takes it off: call it once the history stands in the Incremental slots.
+ * A history that cannot be read stays where it is. (An upstream call of the old name fails `tsc`, on purpose.)
  */
-export async function mergeHistoryFromDismissed(
+export async function takeUpDismissedHistory(
     plugin: RNPlugin,
     rem: PluginRem
-): Promise<IncrementalRep[]> {
-    const hasPowerup = await rem.hasPowerup(dismissedPowerupCode);
-    if (!hasPowerup) {
-        return [];
-    }
-
+): Promise<{ history: IncrementalRep[]; letGo: () => Promise<void> }> {
     const dismissed = await getDismissedHistoryFromRem(plugin, rem);
-    const history = dismissed?.history || [];
+    if (!dismissed) return { history: [], letGo: async () => {} };
+    if (dismissed.unreadable) {
+        console.error('[Dismissed] the history kept on this Rem cannot be read; it stays on its Dismissed tag', rem._id);
+    }
+    return {
+        history: dismissed.history,
+        letGo: async () => {
+            if (dismissed.unreadable) return;
+            // Should it fail, both tags are on the Rem and its next dismissal keeps each entry once.
+            await rem.removePowerup(dismissedPowerupCode).catch((error) =>
+                console.warn('[Dismissed] could not take the Dismissed tag off', rem._id, error)
+            );
+            console.log(`[Dismissed] ${dismissed.history.length} history entries taken over`);
+        },
+    };
+}
 
-    // Remove the dismissed powerup since we're re-activating as Incremental
-    await rem.removePowerup(dismissedPowerupCode);
-
-    console.log(`[Dismissed] Merged ${history.length} history entries from dismissed powerup`);
-
-    return history;
+/**
+ * FORK (2026-12-26): a Rem has lost its Incremental tag by hand, and the change listener (register/events.ts),
+ * which moves its history to the Dismissed tag, was standing down for a job of the plugin. RemNote took the
+ * properties with the tag, so the plugin's list holds the last copy: it is moved here, before the entry goes.
+ *
+ * The plugin's own ways of taking the tag off leave nothing to do: they put the Dismissed tag on first, or drop
+ * the entry before the listener wakes up. A transfer to another Rem does the latter a moment late, from a job
+ * of its own.
+ */
+export async function keepHistoryOfUntagged(plugin: RNPlugin, rem: PluginRem): Promise<void> {
+    const transfers =
+        (await plugin.storage.getSession<{ sourceId: string }[]>(pendingIncRemTransferTailKey)) || [];
+    if (transfers.some((job) => job.sourceId === rem._id)) return;
+    const all = (await plugin.storage.getSession<{ remId: string; history?: IncrementalRep[] }[]>(allIncrementalRemKey)) || [];
+    const history = all.find((entry) => entry.remId === rem._id)?.history ?? [];
+    if (history.length === 0) return;
+    const kept = await getDismissedHistoryFromRem(plugin, rem);
+    if (kept) {
+        const known = new Set(kept.history.map(entryKey));
+        if (!history.some((entry) => entryCountsForStats(entry) && !known.has(entryKey(entry)))) return;
+    }
+    await transferToDismissed(plugin, rem, history);
+    console.log('[Dismissed] the tag was taken off by hand during a job; its history is kept', rem._id, history.length);
 }
