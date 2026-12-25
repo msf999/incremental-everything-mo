@@ -4,7 +4,7 @@ import '../style.css';
 import '../App.css';
 import '../rn_theme_vars.css';
 import { extractEditorTargetKey } from '../lib/consts';
-import { closeExtractEditor, ExtractEditorTarget } from '../lib/extract_editor';
+import { ExtractEditorTarget, finishExtractEditing } from '../lib/extract_editor';
 import { FloatingPosition, useFloatingWidgetDrag } from '../lib/floating_widget_drag';
 // FORK (2026-12-25, MOBILE-EXPERIMENT M7): a plain Document on a phone.
 import { MobileDocumentTree } from '../components/MobileDocumentTree';
@@ -111,7 +111,7 @@ function ExtractEditorFloat() {
         </span>
       )}
       <button
-        onClick={() => void closeExtractEditor(plugin)}
+        onClick={() => void finishExtractEditing(plugin)}
         title="Close the editor and go back to the queue"
         style={{
           flex: 'none',

@@ -140,6 +140,32 @@ export async function closeExtractEditor(plugin: RNPlugin, remId?: string): Prom
 }
 
 /**
+ * FORK (2026-12-25, reproduced live): RemNote goes on calling the panel's text focused after the
+ * panel is gone. On a computer its own queue keys (→ to skip) then did nothing until the next item
+ * or a click into the queue; on a phone the queue's copy of the text took the caret over, with
+ * RemNote's editing bar over the info bar. The SDK has no call that lets go of the focus, but
+ * closePopup(true) puts back the focus from before the popup, and with no popup open that is none.
+ * So it is asked only while a Rem has the focus: an open popup has taken the focus from the Rem it
+ * was on, and is not to be closed from here. `onlyOn`: only if the focus is on that Rem's page.
+ */
+async function letGoOfText(plugin: RNPlugin, onlyOn?: string): Promise<void> {
+  try {
+    if (!(await plugin.focus.getFocusedRem())) return;
+    if (onlyOn && (await plugin.focus.getFocusedPortal())?._id !== onlyOn) return;
+    await plugin.widget.closePopup(true);
+  } catch (err) {
+    console.warn(LOG, 'could not let go of the text', err);
+  }
+}
+
+/** FORK: the user is done editing (Done, ✓ Done, Ctrl+E), so the keyboard goes back to the queue. */
+export async function finishExtractEditing(plugin: RNPlugin, remId?: string): Promise<void> {
+  // Before the close: with Done, this frame goes with the panel, and what it has not sent with it.
+  await letGoOfText(plugin);
+  await closeExtractEditor(plugin, remId);
+}
+
+/**
  * The index's part: closing the editor when its card is gone.
  *
  * The Extract Viewer cannot be trusted to do it. When the queue advances or closes, the
@@ -199,6 +225,7 @@ export function registerExtractEditorHost(plugin: ReactRNPlugin) {
       if (misses < 2) continue;
       if (turn !== watching) return;
       console.log(LOG, 'the panel is gone without a word: back to the read-only view');
+      await letGoOfText(plugin, now.remId);
       await closeExtractEditor(plugin, now.remId);
       return;
     }

@@ -15,7 +15,7 @@ import { CardPriorityInfo } from '../lib/card_priority';
 import { MOBILE_DOCVIEW_CLASS, MOBILE_FOOTER_HEIGHT, isMobileApp, mobileExperiment, remnoteViewFor, tagMobileDocumentOverlay } from '../lib/mobile_experiments'; // MOBILE-EXPERIMENT
 import { queueDocviewClassName } from '../lib/queue_docview'; // FORK (2026-11-14)
 // FORK (b01355e sync, Deviation 19): upstream's editor over the card, opened from the footer.
-import { closeExtractEditor, ExtractEditorTarget, openExtractEditor } from '../lib/extract_editor';
+import { ExtractEditorTarget, finishExtractEditing, openExtractEditor } from '../lib/extract_editor';
 import { resolveRemTextForBreadcrumb } from '../lib/richTextRemRefs';
 import { FORK_FEATURES } from '../lib/fork_gates';
 import { MobileDocumentTree } from './MobileDocumentTree'; // MOBILE-EXPERIMENT M7
@@ -178,7 +178,7 @@ export function ExtractViewer({ rem, plugin, topRightClearance = 0 }: ExtractVie
   }, [previewBeat?.at, previewOpenHere]);
   const toggleEditor = async () => {
     if (editingHere) {
-      await closeExtractEditor(plugin, rem._id);
+      await finishExtractEditing(plugin, rem._id);
       return;
     }
     const title = await resolveRemTextForBreadcrumb(plugin, rem.text || []).catch(() => '');

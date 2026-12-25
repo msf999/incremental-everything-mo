@@ -248,7 +248,7 @@ import { selectionInQueue } from '../lib/queue_text_selection'; // FORK (2026-12
 // FORK (2026-11-21): Ctrl+E — the ✎ Edit panel over the queue card (Deviation 19).
 import { extractEditorTargetKey, extractEditorRequestKey, extractEditorRequestAckKey } from '../lib/consts';
 import type { ExtractEditorRequest } from '../lib/consts';
-import { closeExtractEditor, openExtractEditor } from '../lib/extract_editor';
+import { closeExtractEditor, finishExtractEditing, openExtractEditor } from '../lib/extract_editor';
 import type { ExtractEditorTarget } from '../lib/extract_editor';
 import { resolveRemTextForBreadcrumb } from '../lib/richTextRemRefs';
 import { collectRemIdChoices, copyRemIdPopupWidgetId } from '../lib/copy_rem_id';
@@ -4089,7 +4089,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
       if (!url || !url.includes('/flashcards')) return;
       const open = await plugin.storage.getSession<ExtractEditorTarget | null>(extractEditorTargetKey);
       if (open?.remId) {
-        await closeExtractEditor(plugin);
+        await finishExtractEditing(plugin);
         return;
       }
       const remId = await incRemIdForQueueShortcut();
