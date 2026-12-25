@@ -15,7 +15,7 @@ import { CardPriorityInfo } from '../lib/card_priority';
 import { MOBILE_DOCVIEW_CLASS, MOBILE_FOOTER_HEIGHT, isMobileApp, mobileExperiment, remnoteViewFor, tagMobileDocumentOverlay } from '../lib/mobile_experiments'; // MOBILE-EXPERIMENT
 import { queueDocviewClassName } from '../lib/queue_docview'; // FORK (2026-11-14)
 // FORK (b01355e sync, Deviation 19): upstream's editor over the card, opened from the footer.
-import { ExtractEditorTarget, finishExtractEditing, openExtractEditor } from '../lib/extract_editor';
+import { ExtractEditorTarget, finishExtractEditing, justOpened, openExtractEditor } from '../lib/extract_editor';
 import { resolveRemTextForBreadcrumb } from '../lib/richTextRemRefs';
 import { FORK_FEATURES } from '../lib/fork_gates';
 import { MobileDocumentTree } from './MobileDocumentTree'; // MOBILE-EXPERIMENT M7
@@ -97,6 +97,8 @@ const M4_COLOUR_CSS =
 interface ExtractViewerProps {
   rem: PluginRem;
   plugin: RNPlugin;
+  /** FORK (2026-12-26): the queue's item, where `rem` is the source it is shown as. */
+  itemId?: string;
   /** FORK (2026-10-11): px the breadcrumb row leaves free on its right for a button the queue floats there. */
   topRightClearance?: number;
 }
@@ -119,7 +121,7 @@ interface Metadata {
 const BATCH_SIZE = 50;
 const BATCH_DELAY_MS = 10;
 
-export function ExtractViewer({ rem, plugin, topRightClearance = 0 }: ExtractViewerProps) {
+export function ExtractViewer({ rem, plugin, itemId = rem._id, topRightClearance = 0 }: ExtractViewerProps) {
   // FORK (2026-08-14, bug-hunt #48): NO early return here.
   //
   // This used to be `if (!rem) return null;` — placed above every hook in the
@@ -178,11 +180,15 @@ export function ExtractViewer({ rem, plugin, topRightClearance = 0 }: ExtractVie
   }, [previewBeat?.at, previewOpenHere]);
   const toggleEditor = async () => {
     if (editingHere) {
+      // FORK (2026-12-26): not by the second half of a double click, or of a press repeated because nothing
+      // seemed to happen: that one is meant to open it.
+      const open = await plugin.storage.getSession<ExtractEditorTarget>(extractEditorTargetKey);
+      if (open && justOpened(open)) return;
       await finishExtractEditing(plugin, rem._id);
       return;
     }
     const title = await resolveRemTextForBreadcrumb(plugin, rem.text || []).catch(() => '');
-    await openExtractEditor(plugin, rem._id, title, sectionRef.current).catch((err) => {
+    await openExtractEditor(plugin, rem._id, title, sectionRef.current, itemId).catch((err) => {
       console.error('[ExtractViewer] could not open the editor', err);
       plugin.app.toast('Could not open the editor here. Use Ctrl+P (Preview Item) instead.');
     });
@@ -199,12 +205,13 @@ export function ExtractViewer({ rem, plugin, topRightClearance = 0 }: ExtractVie
   const handledEditRequestRef = useRef<string | null>(null);
   useEffect(() => {
     if (!FORK_FEATURES.extractEditor || !editRequest) return;
-    if (editRequest.remId !== rem._id || handledEditRequestRef.current === editRequest.nonce) return;
+    // The command names the queue's item; this view edits what it shows for it (2026-12-26).
+    if (editRequest.remId !== itemId || handledEditRequestRef.current === editRequest.nonce) return;
     if (Date.now() - editRequest.at > 2000) return;
     handledEditRequestRef.current = editRequest.nonce;
     void plugin.storage.setSession(extractEditorRequestAckKey, editRequest.nonce);
     if (!editingHere) void toggleEditor();
-  }, [editRequest?.nonce, rem._id]);
+  }, [editRequest?.nonce, rem._id, itemId]);
 
   // MOBILE-EXPERIMENT M7: which of RemNote's views draws this rem. Recorded WITH the rem it
   // belongs to and derived per render, never reset by an effect: the 🔄 swap changes `rem`

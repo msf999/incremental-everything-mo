@@ -1,0 +1,67 @@
+/**
+ * FORK-ONLY (2026-12-26): which item the queue's commands work on, with their real bodies (register/commands.ts) on
+ * the small queue in sdk_test_commands.ts. The rules are in queue_item_on_screen.ts and action_guard.ts.
+ */
+import { makeQueue } from './sdk_test_commands';
+import { pause } from './sdk_test_fakes';
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+
+describe('a review by keyboard', () => {
+  it('is recorded on the item on screen, once for each press', async () => {
+    const w = await makeQueue(['A', 'B', 'C']);
+    w.mountMs = 100;
+    await w.press('next-in-queue-alt');
+    await w.press('next-in-queue-alt');
+    assert.deepEqual([w.reviews('A'), w.reviews('B'), w.onScreen()], [1, 1, 'C']);
+  });
+
+  it('is not recorded on an item skipped before it, however long the next one takes to appear', async () => {
+    const w = await makeQueue(['A', 'B', 'C']);
+    w.mountMs = 2500;
+    await w.press('skip-in-queue');
+    assert.equal(w.onScreen(), 'B');
+    await pause(150);
+    await w.press('next-in-queue-alt');
+    assert.equal(w.reviews('A'), 0, 'A was skipped, not reviewed');
+    assert.equal(w.onScreen(), 'B', 'B must still be there: nobody has seen it');
+  });
+
+  it('does not take the next item away when the queue has moved on while it was saved', async () => {
+    const w = await makeQueue(['A', 'B', 'C']);
+    w.mountMs = 100;
+    const next = w.press('next-in-queue-alt');
+    await pause(120);
+    w.moveOn(); // the row's Skip, or RemNote's own key
+    await next;
+    assert.deepEqual(w.left, ['A'], 'B has been on screen for a moment only');
+  });
+});
+
+describe('a command that opens a popup', () => {
+  for (const [name, id] of [
+    ['Reschedule (Ctrl+J)', 'reschedule-incremental'],
+    ['Change Priority (Opt+P)', 'set-priority'],
+    ['Repetition History (Ctrl+Shift+H)', 'open-repetition-history'],
+  ]) {
+    it(`pressed while Opt+T is saving, opens for the item that comes: ${name}`, async () => {
+      const w = await makeQueue(['A', 'B', 'C']);
+      w.mountMs = 100;
+      const next = w.press('next-in-queue-alt');
+      await pause(60); // Next saves for about 0.2 s
+      assert.equal(w.onScreen(), 'A');
+      await w.press(id);
+      await next;
+      assert.equal(w.onScreen(), 'B');
+      assert.deepEqual(w.popups.map((p) => p.remId), ['B'], 'the popup lies over B');
+    });
+  }
+
+  it('waits for the item that comes when the queue has just moved on', async () => {
+    const w = await makeQueue(['A', 'B', 'C']);
+    w.mountMs = 300;
+    w.moveOn();
+    await w.press('reschedule-incremental');
+    assert.deepEqual(w.popups.map((p) => p.remId), ['B']);
+  });
+});

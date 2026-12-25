@@ -30,6 +30,7 @@ import {
   queueSlotSwapKey, // FORK (Deviation 16)
   QueueSlotSwap,
   queueSlotOnScreenKey, // FORK (2026-12-23)
+  queueShownDocumentKey, // FORK (2026-12-26)
   incremReviewStartTimeKey, // FORK (2026-10-11)
   queueLeftAfterReviewKey, // FORK (2026-11-14)
   QueueLeftAfterReview,
@@ -188,7 +189,12 @@ export function QueueComponent() {
         console.log('[QueueComponent] remAndType: rem not found for', remId);
         return null;
       }
-      const result = await remToActionItemType(rp, rem);
+      // FORK (2026-12-26): drawn as itself when RemNote refuses one of the questions about its type. The SDK
+      // never runs a tracker again that has thrown: the item's place stayed empty, also after Another.
+      const result = await remToActionItemType(rp, rem).catch((error) => {
+        console.error('[QueueComponent] could not tell the type of this item; shown as a Rem', remId, error);
+        return { rem, type: 'rem' as const };
+      });
       console.log('[QueueComponent] remAndType resolved:', {
         slotRemId: ctx?.remId,
         shownRemId: remId,
@@ -300,12 +306,22 @@ export function QueueComponent() {
     if (slot && remId) void plugin.storage.setSession(queueSlotOnScreenKey, { slot, remId });
   }, [slot, remId, plugin]);
 
+  // FORK (2026-12-26): and whose page is drawn for it: an item with one ordinary source is shown as that source.
+  const drawnRemId = remAndType?.shownRemId === remId && remAndType?.type === 'rem' ? remAndType.rem._id : remId;
+  useEffect(() => {
+    if (remId && drawnRemId) void plugin.storage.setSession(queueShownDocumentKey, { itemId: remId, documentId: drawnRemId });
+  }, [remId, drawnRemId, plugin]);
+
   useEffect(() => {
     // The identity of the incremental item in the queue is `remId`: RemNote's own rem
     // for this slot (ctx.remId), or the rem a 🔄 swap put in its place (Deviation 16).
     // remAndType tells us WHAT to display, but remId tells us WHO we are.
     const incrementalRemId = remId;
-    setCurrentIncrementalRem(plugin, incrementalRemId);
+    // FORK (2026-12-26): its name is out once it can be drawn, not while its type is still being looked up.
+    // The queue's keys act on the Rem this names, and for that moment it was one nobody had seen.
+    if (!remId || remAndType === null || remAndType?.shownRemId === remId) {
+      setCurrentIncrementalRem(plugin, incrementalRemId);
+    }
 
     const resolvedType = remAndType?.type;
     plugin.storage.setSession(currentIncrementalRemTypeKey, resolvedType);
@@ -446,16 +462,20 @@ export function QueueComponent() {
 
   // Load source document name for highlights
   useEffect(() => {
+    let cancelled = false; // FORK (2026-12-26): an answer for the item before this one is not this one's
     const loadSourceDocName = async () => {
       if (remAndType?.type === 'pdf-highlight' || remAndType?.type === 'html-highlight') {
         const docRem = remAndType.rem;
         if (docRem?.text) {
           const name = await safeRemTextToString(plugin, docRem.text);
-          setSourceDocName(name.slice(0, 50) + (name.length > 50 ? '...' : ''));
+          if (!cancelled) setSourceDocName(name.slice(0, 50) + (name.length > 50 ? '...' : ''));
         }
       }
     };
     loadSourceDocName();
+    return () => {
+      cancelled = true;
+    };
   }, [remAndType, plugin]);
 
   // The isolated card view is supported for highlights AND regular rems.
@@ -706,7 +726,7 @@ export function QueueComponent() {
         ) : remAndType.type === 'video' ? (
           <NativeVideoViewer actionItem={remAndType} />
         ) : remAndType.type === 'rem' ? (
-          <ExtractViewer rem={remAndType.rem} plugin={plugin} topRightClearance={topRightClearance} />
+          <ExtractViewer rem={remAndType.rem} itemId={remId} plugin={plugin} topRightClearance={topRightClearance} />
         ) : null}
       </div>
     </div>

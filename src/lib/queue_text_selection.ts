@@ -32,6 +32,8 @@ import {
 } from '@remnote/plugin-sdk';
 import {
   extractEditorTargetKey,
+  queueShownDocumentKey,
+  QueueShownDocument,
   INC_REM_PREVIEW_FRESH_MS,
   IncRemPreviewOpen,
   incRemPreviewOpenKey,
@@ -138,14 +140,17 @@ export function forgetWordsSelectedInQueue(): void {
 
 async function isLeftInQueueView(plugin: RNPlugin): Promise<boolean> {
   if (isMobileApp) return false;
-  const [{ remId }, shownDocument, pane, editing, preview] = await Promise.all([
+  const [{ remId }, shownDocument, pane, editing, preview, drawn] = await Promise.all([
     incRemOnQueueScreen(plugin),
     plugin.focus.getFocusedPortal(),
     plugin.window.getFocusedPaneId(),
     plugin.storage.getSession(extractEditorTargetKey),
     plugin.storage.getSession<IncRemPreviewOpen | null>(incRemPreviewOpenKey),
+    plugin.storage.getSession<QueueShownDocument | null>(queueShownDocumentKey),
   ]);
-  if (!remId || shownDocument?._id !== remId || !pane || editing) return false;
+  // (2026-12-26) An item with one ordinary source is shown as that source: the page is another Rem's.
+  const page = drawn?.itemId === remId ? drawn?.documentId : remId;
+  if (!remId || shownDocument?._id !== page || !pane || editing) return false;
   if (preview && Date.now() - preview.at < INC_REM_PREVIEW_FRESH_MS) return false;
   const instance = await plugin.storage.getSession<number | null>(queueWidgetInstanceKey);
   const [cursor, frame] = await Promise.all([

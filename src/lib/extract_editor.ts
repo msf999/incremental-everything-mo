@@ -20,7 +20,7 @@
  * its children below, with everything a normal editor has (formatting, clozes, `/`,
  * references, the plugin's own commands on the focused Rem).
  */
-import { AppEvents, ReactRNPlugin, RNPlugin } from '@remnote/plugin-sdk';
+import { AppEvents, QueueItemType, ReactRNPlugin, RNPlugin } from '@remnote/plugin-sdk';
 import { currentIncRemKey, EXTRACT_EDITOR_FLOAT, extractEditorFloatIdKey, extractEditorTargetKey } from './consts';
 import { isQueueUrl } from './open_in_window';
 
@@ -36,7 +36,12 @@ export interface ExtractEditorTarget {
   /** A phone-sized queue: the panel keeps to the top, clear of the on-screen keyboard. */
   compact: boolean;
   at: number;
+  /** FORK (2026-12-26): the queue's item it was opened for, where that is shown as its one source. */
+  itemId?: string;
 }
+
+/** FORK (2026-12-26): so short a time ago that the press which finds it open was meant to open it. */
+export const justOpened = (target: ExtractEditorTarget): boolean => Date.now() - target.at < 700;
 
 /** Below this width the queue is a phone's. */
 const COMPACT_PX = 520;
@@ -98,7 +103,8 @@ export async function openExtractEditor(
   plugin: RNPlugin,
   remId: string,
   title: string,
-  card?: HTMLElement | null
+  card?: HTMLElement | null,
+  itemId?: string // FORK (2026-12-26)
 ): Promise<void> {
   const box = card?.getBoundingClientRect();
   const placement = editorPlacement(
@@ -109,7 +115,7 @@ export async function openExtractEditor(
     },
     box ? { top: box.top, left: box.left, width: box.width, height: box.height } : null
   );
-  const target: ExtractEditorTarget = { remId, title, ...placement, at: Date.now() };
+  const target: ExtractEditorTarget = { remId, title, ...placement, at: Date.now(), itemId };
   await plugin.storage.setSession(extractEditorTargetKey, target);
 
   const floatId = await plugin.storage.getSession<string>(extractEditorFloatIdKey);
@@ -120,7 +126,12 @@ export async function openExtractEditor(
     return;
   }
   const id = await plugin.window.openFloatingWidget(EXTRACT_EDITOR_FLOAT, target.position, undefined, false);
-  await plugin.storage.setSession(extractEditorFloatIdKey, id);
+  // FORK (2026-12-26): only the panel that is still wanted keeps its id. Two presses while RemNote was slow
+  // opened two, the second id replaced the first, and that one was never closed: two editors of one Rem over
+  // each other, and an empty one left behind (on a phone without RemNote's tab bar for as long).
+  const now = await plugin.storage.getSession<ExtractEditorTarget>(extractEditorTargetKey);
+  if (now?.at === target.at) await plugin.storage.setSession(extractEditorFloatIdKey, id);
+  else await plugin.window.closeFloatingWidget(id).catch(() => {});
 }
 
 /** Close the editor; with a Rem id, only if it is showing that Rem. */
@@ -146,12 +157,16 @@ export async function closeExtractEditor(plugin: RNPlugin, remId?: string): Prom
  * RemNote's editing bar over the info bar. The SDK has no call that lets go of the focus, but
  * closePopup(true) puts back the focus from before the popup, and with no popup open that is none.
  * So it is asked only while a Rem has the focus: an open popup has taken the focus from the Rem it
- * was on, and is not to be closed from here. `onlyOn`: only if the focus is on that Rem's page.
+ * was on, and is not to be closed from here. `onlyOn`: only if the focus is on that Rem's page
+ * (`orUnknown`: or RemNote does not say on which page it is).
  */
-async function letGoOfText(plugin: RNPlugin, onlyOn?: string): Promise<void> {
+async function letGoOfText(plugin: RNPlugin, onlyOn?: string, orUnknown = false): Promise<void> {
   try {
     if (!(await plugin.focus.getFocusedRem())) return;
-    if (onlyOn && (await plugin.focus.getFocusedPortal())?._id !== onlyOn) return;
+    if (onlyOn) {
+      const page = (await plugin.focus.getFocusedPortal())?._id;
+      if (page !== onlyOn && !(orUnknown && !page)) return;
+    }
     await plugin.widget.closePopup(true);
   } catch (err) {
     console.warn(LOG, 'could not let go of the text', err);
@@ -160,8 +175,10 @@ async function letGoOfText(plugin: RNPlugin, onlyOn?: string): Promise<void> {
 
 /** FORK: the user is done editing (Done, ✓ Done, Ctrl+E), so the keyboard goes back to the queue. */
 export async function finishExtractEditing(plugin: RNPlugin, remId?: string): Promise<void> {
+  // (2026-12-26) Its own text only: a caret the user has put in a note beside the queue stays there.
+  const open = await plugin.storage.getSession<ExtractEditorTarget>(extractEditorTargetKey);
   // Before the close: with Done, this frame goes with the panel, and what it has not sent with it.
-  await letGoOfText(plugin);
+  await letGoOfText(plugin, open?.remId, true);
   await closeExtractEditor(plugin, remId);
 }
 
@@ -188,7 +205,13 @@ export function registerExtractEditorHost(plugin: ReactRNPlugin) {
   plugin.track(async (rp) => {
     const current = await rp.storage.getSession<string>(currentIncRemKey);
     const open = await target();
-    if (open && current && current !== open.remId) await closeExtractEditor(plugin);
+    // FORK (2026-12-26): by the queue's item, not by the Rem in the panel. An item with one ordinary source is
+    // shown as that source; its name, written again after the first letters were saved, closed the panel.
+    if (!open || !current || current === (open.itemId ?? open.remId)) return;
+    // … and as Done closes it: Another puts a new Rem into the same slot, which raises no event of RemNote's
+    // that would take the focus off a text that is gone.
+    await letGoOfText(plugin, open.remId);
+    await closeExtractEditor(plugin);
   });
   plugin.event.addListener(AppEvents.QueueExit, undefined, async () => {
     if (await target()) await closeExtractEditor(plugin);
@@ -209,6 +232,7 @@ export function registerExtractEditorHost(plugin: ReactRNPlugin) {
   let watching = 0;
   const watchPanel = async (turn: number) => {
     let misses = 0;
+    let away = 0; // FORK (2026-12-26): looks in a row at a screen that is not one of our items
     let lastId: string | undefined;
     while (true) {
       await new Promise((resolve) => setTimeout(resolve, WATCH_EVERY_MS));
@@ -216,6 +240,16 @@ export function registerExtractEditorHost(plugin: ReactRNPlugin) {
       const now = await target();
       if (turn !== watching || !now) return;
       if (Date.now() - now.at < WATCH_GRACE_MS) continue;
+      // FORK (2026-12-26): RemNote's finished screen, after the last item: it raises no event, and the panel
+      // stayed over it, with what was typed still going into the item.
+      const screen = await plugin.queue.getCurrentQueueScreenType().catch(() => QueueItemType.Plugin);
+      away = screen === QueueItemType.Plugin ? 0 : away + 1;
+      if (away >= 2) {
+        if (turn !== watching) return;
+        await letGoOfText(plugin, now.remId);
+        await closeExtractEditor(plugin, now.remId);
+        return;
+      }
       const floatId =
         (await plugin.storage.getSession<string>(extractEditorFloatIdKey).catch(() => undefined)) || undefined;
       // A call that fails says nothing about the panel: taken as open.

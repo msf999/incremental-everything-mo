@@ -31,6 +31,7 @@ import {
 } from '../lib/scheduler_core';
 import { resolveRemTextForBreadcrumb } from '../lib/richTextRemRefs';
 import { MAX_NOTE_LENGTH } from '../lib/history_notes';
+import { incRemOnQueueScreen } from '../lib/queue_item_on_screen'; // FORK (2026-12-26)
 
 async function handleRescheduleAndPriorityUpdate(
   plugin: RNPlugin,
@@ -67,7 +68,9 @@ async function handleRescheduleAndPriorityUpdate(
     // so the actual refocus is performed by the QueueLoadCard listener in
     // register/events.ts once the next card loads.
     await requestQueueDashboardRefocus(plugin, 'reschedule');
-    await plugin.queue.removeCurrentCardFromQueue();
+    // FORK (2026-12-26): not when the queue has moved on under this popup: the advance would take away the
+    // item that has come up since.
+    if ((await incRemOnQueueScreen(plugin)).remId === remId) await plugin.queue.removeCurrentCardFromQueue();
   }
 
   await plugin.widget.closePopup();

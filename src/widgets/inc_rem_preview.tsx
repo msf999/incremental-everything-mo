@@ -57,8 +57,9 @@ function IncRemPreview() {
       // RemNote also hands this frame a copy (isTrusted false) of every key pressed in its own page
       // inside the popup. A Ctrl+P there has run the command, which closes the popup. Acting on the
       // copy as well took the "I am open" mark away first: the command then found nothing open and
-      // opened the preview again (reproduced live, 2026-12-25).
-      if (togglesPreview && !e.isTrusted) return;
+      // opened the preview again (reproduced live, 2026-12-25). An Esc there is RemNote's as well: it may
+      // have been meant for the [[ list over the text, and the copy closed the whole popup (2026-12-26).
+      if (!e.isTrusted) return;
       e.preventDefault();
       void plugin.storage.setSession(incRemPreviewOpenKey, null);
       void plugin.widget.closePopup();

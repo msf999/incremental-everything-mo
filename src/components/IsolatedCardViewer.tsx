@@ -68,9 +68,13 @@ export function IsolatedCardViewer({
 
   // Load rem content (text or image)
   useEffect(() => {
+    let cancelled = false; // FORK (2026-12-26): the words of the highlight before, answered late, are not shown
+    const show = (next: RemContent) => {
+      if (!cancelled) setContent(next);
+    };
     const loadRemContent = async () => {
       if (!rem.text || !Array.isArray(rem.text)) {
-        setContent({ type: 'text', value: '' });
+        show({ type: 'text', value: '' });
         return;
       }
 
@@ -88,16 +92,19 @@ export function IsolatedCardViewer({
         // Call safeRemTextToString with only the image item to avoid concatenation issues
         const resolvedUrl = await safeRemTextToString(plugin, [imageItem]);
         if (resolvedUrl.startsWith('http')) {
-          setContent({ type: 'image', value: resolvedUrl });
+          show({ type: 'image', value: resolvedUrl });
           return;
         }
       }
 
       // Fallback: Get the text representation
       const text = await safeRemTextToString(plugin, rem.text);
-      setContent({ type: 'text', value: text });
+      show({ type: 'text', value: text });
     };
     loadRemContent();
+    return () => {
+      cancelled = true;
+    };
   }, [rem._id, rem.text, plugin]);
 
   const createRemWithParentSelection = useCallback(async (makeIncremental: boolean) => {

@@ -111,7 +111,7 @@ import { getHoveredReference } from './events';
 import { practicePriorityQueue, findPriorityQueueDoc, isQueueOpen } from '../lib/priority_review_document/queue_doc';
 import { flashcardHistorySpec, clearHistoryShard } from '../lib/history_shards';
 import { FORK_FEATURES } from '../lib/fork_gates';
-import { runQueueActionOnce } from '../lib/action_guard';
+import { noteActionWorksOn, runQueueActionOnce } from '../lib/action_guard'; // FORK (2026-12-26): the first
 import {
   getOperatingSystem,
   getPlatform,
@@ -241,14 +241,15 @@ import {
 import { getIESetting } from '../lib/settings';
 import { copyTextToClipboard } from '../lib/clipboard';
 import { formatQueueDiagnostics } from '../lib/queue_diagnostics'; // FORK (2026-11-14)
+import { isQueuePage } from '../lib/queue_url'; // FORK (2026-12-26)
 import { incRemPreviewWidgetId, incRemPreviewOpenKey, IncRemPreviewOpen, INC_REM_PREVIEW_FRESH_MS } from '../lib/consts'; // FORK (2026-11-14)
 import { queueStaleSkippedKey, queueRepeatSkippedKey, QueueStaleSkipped } from '../lib/consts'; // FORK (2026-12-07, review R1)
-import { incRemOnQueueScreen, settledIncRemOnQueueScreen } from '../lib/queue_item_on_screen'; // FORK (2026-12-23, R-029)
+import { incRemOnQueueScreen, queueItemChangedAt, settledIncRemOnQueueScreen } from '../lib/queue_item_on_screen'; // FORK (2026-12-23, R-029)
 import { selectionInQueue } from '../lib/queue_text_selection'; // FORK (2026-12-23)
 // FORK (2026-11-21): Ctrl+E — the ✎ Edit panel over the queue card (Deviation 19).
 import { extractEditorTargetKey, extractEditorRequestKey, extractEditorRequestAckKey } from '../lib/consts';
 import type { ExtractEditorRequest } from '../lib/consts';
-import { closeExtractEditor, finishExtractEditing, openExtractEditor } from '../lib/extract_editor';
+import { finishExtractEditing, justOpened, openExtractEditor } from '../lib/extract_editor';
 import type { ExtractEditorTarget } from '../lib/extract_editor';
 import { resolveRemTextForBreadcrumb } from '../lib/richTextRemRefs';
 import { collectRemIdChoices, copyRemIdPopupWidgetId } from '../lib/copy_rem_id';
@@ -1480,7 +1481,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
       let isTargetingQueueContext = false;
 
       // Check if we are in the queue AND targeting the flashcard explicitly
-      if (url.includes('/flashcards')) {
+      if (isQueuePage(url)) { // FORK (2026-12-26): Learn New too
         console.log('In flashcards view.');
         const currentQueueItem = await plugin.queue.getCurrentCard();
         console.log('Result of getCurrentCard():', currentQueueItem);
@@ -1567,7 +1568,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
       }
 
       // Determine context (queue vs editor) for event type
-      const isQueue = url.includes('/flashcards');
+      const isQueue = isQueuePage(url); // FORK (2026-12-26): Learn New too
       // FORK (2026-10-11, review, reproduced live): 'queue' only while RemNote shows OUR item.
       // On a flashcard whose Rem is an Incremental Rem, the queue context recorded a
       // 'rescheduledInQueue' entry with a review time from the last Incremental Rem shown (168 s)
@@ -3200,7 +3201,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
       let remId: string | undefined;
       let cardId: string | undefined;
       const url = await plugin.window.getURL();
-      const isQueue = url.includes('/flashcards');
+      const isQueue = isQueuePage(url); // FORK (2026-12-26): Learn New too
 
       // Check if we are in the queue AND explicitly targeting the card
       if (isQueue) {
@@ -3563,7 +3564,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
   // upstream edits to it stays clean.
   const dismissTargetedIncRems = async (explicit?: { queueTarget?: QueueCommandTarget; remIds?: string[] }) => {
       const url = await plugin.window.getURL();
-      const isQueue = url && url.includes('/flashcards') && !explicit?.remIds; // FORK: explicit rems → the selected-rems path
+      const isQueue = isQueuePage(url) && !explicit?.remIds; // FORK: explicit rems → the selected-rems path; Learn New is a queue too (2026-12-26)
 
       let rem;
 
@@ -3836,6 +3837,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
           return undefined;
         }
       }
+      noteActionWorksOn(remId); // FORK (2026-12-26): until this shortcut is done, no popup opens for it
       return remId;
     }
     if ((await plugin.queue.getCurrentCard())?.remId) {
@@ -3874,7 +3876,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
   const runNextInQueueAction = async () => runQueueActionOnce(async () => {
     const url = await plugin.window.getURL();
 
-    if (!url || !url.includes('/flashcards')) {
+    if (!isQueuePage(url)) { // FORK (2026-12-26): Learn New (/need_to_learn/…) is a queue too
       await plugin.app.toast('This command only works in the queue.');
       return;
     }
@@ -3885,6 +3887,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
     // review of that Rem.
     const remId = await incRemIdForQueueShortcut();
     if (!remId) return;
+    const shownSince = queueItemChangedAt(); // FORK (2026-12-26)
 
     const rem = await plugin.rem.findOne(remId);
     if (!rem) {
@@ -3931,7 +3934,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
     }
 
     // Advance the queue (updates SRS data + removes current card)
-    await handleNextRepetitionClick(plugin, incRemInfo);
+    await handleNextRepetitionClick(plugin, incRemInfo, { stillShown: () => queueItemChangedAt() === shownSince });
     await waitForNextQueueItem(remId); // FORK (2026-10-11)
   });
 
@@ -3964,7 +3967,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
     keyboardShortcut: 'opt+b',
     action: async () => runQueueActionOnce(async () => {
       const url = await plugin.window.getURL();
-      if (!url || !url.includes('/flashcards')) {
+      if (!isQueuePage(url)) {
         await plugin.app.toast('This command only works in the queue.');
         return;
       }
@@ -4002,7 +4005,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
     keyboardShortcut: 'opt+r',
     action: async () => runQueueActionOnce(async () => {
       const url = await plugin.window.getURL();
-      if (!url || !url.includes('/flashcards')) {
+      if (!isQueuePage(url)) {
         await plugin.app.toast('This command only works in the queue.');
         return;
       }
@@ -4054,7 +4057,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
         return;
       }
       const url = await plugin.window.getURL();
-      const inQueue = !!url && url.includes('/flashcards');
+      const inQueue = isQueuePage(url);
       const remId = inQueue
         ? await incRemIdForQueueShortcut()
         : (await plugin.focus.getFocusedRem())?._id;
@@ -4064,8 +4067,10 @@ export async function registerCommands(plugin: ReactRNPlugin) {
       }
       // FORK (2026-11-21): one editor of the item at a time — two pages of one Rem take the caret
       // from each other (ExtractViewer.tsx, previewOpenHere). The ✎ Edit panel closes first.
+      // (2026-12-26) Closed as Done closes it: RemNote lets go of its text, or the popup gives the focus back
+      // to a text that is gone and the queue's own keys stay dead after it.
       if ((await plugin.storage.getSession<ExtractEditorTarget | null>(extractEditorTargetKey))?.remId) {
-        await closeExtractEditor(plugin);
+        await finishExtractEditing(plugin);
       }
       await plugin.widget.openPopup(incRemPreviewWidgetId, { remId });
     },
@@ -4086,9 +4091,10 @@ export async function registerCommands(plugin: ReactRNPlugin) {
     keyboardShortcut: 'ctrl+e',
     action: async () => {
       const url = await plugin.window.getURL();
-      if (!url || !url.includes('/flashcards')) return;
+      if (!isQueuePage(url)) return;
       const open = await plugin.storage.getSession<ExtractEditorTarget | null>(extractEditorTargetKey);
       if (open?.remId) {
+        if (justOpened(open)) return; // FORK (2026-12-26): a second press while it is still opening
         await finishExtractEditing(plugin);
         return;
       }
@@ -4127,7 +4133,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
   const openQueueItem = async (inNewTab: boolean) => {
       const url = await plugin.window.getURL();
 
-      if (!url || !url.includes('/flashcards')) {
+      if (!isQueuePage(url)) {
         await plugin.app.toast('This command only works in the queue.');
         return;
       }
@@ -4138,6 +4144,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
       // Rem for the item and recorded a review of it, as Opt+T did.
       const remId = await incRemIdForQueueShortcut();
       if (!remId) return;
+      const shownSince = queueItemChangedAt(); // FORK (2026-12-26)
 
       const rem = await plugin.rem.findOne(remId);
       if (!rem) {
@@ -4217,7 +4224,10 @@ export async function registerCommands(plugin: ReactRNPlugin) {
       // (lib/open_from_queue.ts). It moves on only when it stays open: a link or a new tab.
       const opensHere = !skipRemDocument && !inNewTab;
       if (!alreadyReviewed) {
-        await handleNextRepetitionClick(plugin, incRemInfo, { advanceQueue: !opensHere });
+        await handleNextRepetitionClick(plugin, incRemInfo, {
+          advanceQueue: !opensHere,
+          stillShown: () => queueItemChangedAt() === shownSince, // FORK (2026-12-26)
+        });
       } else if (!opensHere) {
         await plugin.queue.removeCurrentCardFromQueue(); // FORK (2026-10-11): move on, nothing recorded
       }
@@ -4277,7 +4287,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
         return;
       }
 
-      const inQueue = (await plugin.window.getURL()).includes('/flashcards');
+      const inQueue = isQueuePage(await plugin.window.getURL()); // FORK (2026-12-26): Learn New too
       let primaryId: string | undefined;
       let paneRemId: string | undefined;
       if (inQueue) {
