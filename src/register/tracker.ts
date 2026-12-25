@@ -15,6 +15,7 @@ import { shouldUseLightMode } from '../lib/mobileUtils';
 import { runReviewJob, ReviewJob, IncRemCacheChanges, noteReviewJobsPickedUp, noteReviewJobFinished } from '../lib/incremental_rem/review_jobs'; // FORK: the two note* marks
 import { runIncRemTransferTail, IncRemTransferTailJob } from '../lib/incremental_rem/transfer';
 import { showNotice } from '../lib/notice';
+import { safeRemTextToString } from '../lib/pdfUtils'; // FORK (2026-12-25)
 import { pendingBatchJobs, ReadAloudJob, runReadAloudJob } from '../lib/read_aloud';
 import { runUpscaleJob, UpscaleJob } from '../lib/upscale_image';
 import { ImageScanJob, runImageScanJob } from '../lib/image_scan';
@@ -35,6 +36,21 @@ let incRemBatchActive = false;
 // warm IncRem cache in this session. Module-level (not session storage) for the
 // same reason as incRemBatchActive: it must not be a reactive dependency.
 let bandColorsBumpedForWarmIncCache = false;
+
+/**
+ * FORK (2026-12-25): what a failure notice calls the Rem. Reschedule and the Dismiss command queue
+ * their jobs without a name, and the notice then showed the Rem's id.
+ */
+async function nameForNotice(plugin: ReactRNPlugin, job: ReviewJob): Promise<string> {
+  if (job.remName) return job.remName;
+  try {
+    const rem = await plugin.rem.findOne(job.remId);
+    const name = rem ? (await safeRemTextToString(plugin, rem.text)).trim() : '';
+    return name.length > 80 ? `${name.slice(0, 80)}…` : name || job.remId;
+  } catch {
+    return job.remId;
+  }
+}
 
 export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { superLight?: boolean }) {
   // Super Light Mode (lib/super_light.ts): no IncRem cache to load, and no IncRem in
@@ -718,13 +734,14 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
           } catch (err) {
             console.error(`[Tracker] reviewJob ${job.kind} failed:`, err);
             const isDismissal = job.kind === 'dismiss';
+            const name = await nameForNotice(plugin, job); // FORK (2026-12-25)
             // A notice, not a popup: the job runs after the surface moved on, and a
             // popup would replace whatever the user has open by now.
             await showNotice(plugin, {
               title: isDismissal ? 'Dismissal not saved' : 'Repetition not saved',
               message: isDismissal
-                ? `"${job.remName || job.remId}" could not be dismissed.`
-                : `The review of "${job.remName || job.remId}" could not be recorded.`,
+                ? `"${name}" could not be dismissed.`
+                : `The review of "${name}" could not be recorded.`,
               detail: err instanceof Error ? err.message : String(err),
               tone: 'error',
             });

@@ -46,6 +46,7 @@
 //   - the card-priority step runs only with FORK_FEATURES.cardSurface, and the PDF
 //     reading-position writes only with FORK_FEATURES.pdfReader (Deviation 13);
 //   - a job with no interval and no date keeps the date in force (#60);
+//   - a job whose write fails gives the typed note back (notSaved);
 //   - a dismissal of a Rem that still carries the powerup but cannot be read is carried out,
 //     with its raw history, instead of being reported as done and skipped;
 //   - reviewJobStateFor (below enqueueReviewJob) tells the queue's keyboard shortcuts that a
@@ -70,7 +71,7 @@ import {
   resolveSessionBookmarkCarry,
 } from '../pdfUtils';
 import { addToIncrementalHistory, addDismissalToIncrementalHistory } from '../history_utils';
-import { stampNoteAndContext, consumePendingReviewNote, buildRepContext } from '../history_notes';
+import { stampNoteAndContext, consumePendingReviewNote, setPendingReviewNote, buildRepContext } from '../history_notes'; // FORK: setPendingReviewNote
 import { recordIncRemRep } from '../queue_session';
 import { transferToDismissed } from '../dismissed';
 import { handleCardPriorityInheritance } from '../card_priority/card_priority_inheritance';
@@ -343,6 +344,21 @@ const reviewedEntry = (
 });
 
 /**
+ * FORK (2026-12-25): ends a job whose write failed. By then stampNoteAndContext has moved the note the
+ * user typed into the entry that was not saved: park it again, as updateReviewRemData does, or the
+ * review that is made up for later is recorded without it.
+ */
+async function notSaved(
+  plugin: RNPlugin,
+  remId: string,
+  entry: IncrementalRep | undefined,
+  message: string
+): Promise<never> {
+  if (entry?.notes) await setPendingReviewNote(plugin, remId, entry.notes);
+  throw new Error(message);
+}
+
+/**
  * Runs one job. Cache changes go into `cache` for the caller to write once;
  * the returned `cascadeRemId` asks for the inheritance cascade (priority changed).
  *
@@ -439,7 +455,7 @@ export async function runReviewJob(
       const history = [...(incRem.history || []), manualEntry];
       // FORK (#1/#9): a failed write is reported, not cached as a review.
       const saved = await updateSRSDataForRem(plugin, remId, targetDay, history, rem);
-      if (!saved) throw new Error('The next repetition date could not be written.');
+      if (!saved) return notSaved(plugin, remId, manualEntry, 'The next repetition date could not be written.');
       cache.set(remId, reviewedEntry(incRem, targetDay, saved));
       return {};
     }
@@ -518,7 +534,7 @@ export async function runReviewJob(
       const history = [...(incRem.history || []), rescheduleEntry];
       // FORK (#1/#9): a failed write is reported, not cached as rescheduled.
       const saved = await updateSRSDataForRem(plugin, remId, nextRepDate, history, rem);
-      if (!saved) throw new Error('The new date could not be written.');
+      if (!saved) return notSaved(plugin, remId, rescheduleEntry, 'The new date could not be written.');
       cache.set(remId, reviewedEntry(incRem, nextRepDate, saved, priorityChanged ? job.newPriority : undefined));
 
       // The cascade only matters when a priority changed; it used to run on
@@ -625,7 +641,11 @@ export async function runReviewJob(
 
       // FORK (#1/#9): a failed write is reported, not cached as a review.
       const saved = await updateSRSDataForRem(plugin, remId, nextRepDate, history, rem);
-      if (!saved) throw new Error('The repetition could not be written.');
+      if (!saved) {
+        // Not for 'amendLast': its entry carries the note of the hand-off as well.
+        const entry = job.kind === 'new' ? history[history.length - 1] : undefined;
+        return notSaved(plugin, remId, entry, 'The repetition could not be written.');
+      }
       await addToIncrementalHistory(plugin, remId);
       cache.set(remId, reviewedEntry(incRem, nextRepDate, saved, priorityChanged ? job.newPriority : undefined));
 
