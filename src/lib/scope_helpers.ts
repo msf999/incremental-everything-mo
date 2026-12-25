@@ -200,7 +200,10 @@ const SCOPE_DIAGNOSTICS = false;
  */
 export async function buildComprehensiveScope(
   plugin: RNPlugin,
-  scopeRemId: RemId
+  scopeRemId: RemId,
+  /** FORK (2026-12-25): true once nobody waits for the scope any more. The build then asks for nothing
+   *  further and returns what it has; the caller must not use that (register/events.ts, `over`). */
+  stopped: () => boolean = () => false
 ): Promise<Set<RemId>> {
   const result = new Set<RemId>();
   const expandedRoots = new Set<RemId>(); // roots already gathered (dedupe + loop guard)
@@ -283,6 +286,7 @@ export async function buildComprehensiveScope(
     for (const rem of body) fannedRems.add(rem._id);
     await Promise.all(
       body.map(rem => fanOutGate(async () => {
+        if (stopped()) return; // FORK (2026-12-25)
         const [sources, tagged, referenced, referencing] = await Promise.all([
           rem.getSources().catch(() => []),
           rem.taggedRem().catch(() => []),
@@ -339,12 +343,13 @@ export async function buildComprehensiveScope(
     active.add(p);
   };
 
-  while (queue.length > 0 || active.size > 0) {
-    while (queue.length > 0 && active.size < SCOPE_EXPANSION_CONCURRENCY) {
+  while ((queue.length > 0 && !stopped()) || active.size > 0) {
+    while (queue.length > 0 && active.size < SCOPE_EXPANSION_CONCURRENCY && !stopped()) {
       launch(queue.shift()!);
     }
     if (active.size > 0) await Promise.race(active);
   }
+  if (stopped()) return result; // FORK (2026-12-25)
 
   console.log(`[buildComprehensiveScope] ✓ Top-level: ${topDescendantCount} descendants, ${topContextCount} portal/table context rems`);
   console.log(`[buildComprehensiveScope] ✓ Found ${folderQueueRems.length} rems via allRemInFolderQueue (top-level only, not fanned)`);

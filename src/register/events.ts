@@ -549,6 +549,14 @@ async function schedulePriorityQueueAutoRefresh(plugin: ReactRNPlugin, queueId: 
   }
 }
 
+// FORK (2026-12-25, reproduced live): which queue visit we are in. Goes up when a queue is entered and
+// when the URL is outside every queue. An entry has to read its document's scope before it can say what
+// the queue holds (30 s for a folder of 58,000 Rems), and the queue may be gone by then: an entry whose
+// number is no longer this one stops (runQueueEnter). Without that, a big folder's queue, opened and
+// left, turned the small one opened after it into its own half a minute later: "+ 1347" on the counter
+// instead of "+ 3", and items from outside the document.
+let queueVisit = 0;
+
 /**
  * Registers the global `AppEvents.URLChange` listener (triggered on any internal navigation)
  * to tear down queue-specific UI whenever the user leaves the /flashcards view.
@@ -582,6 +590,7 @@ export function registerURLChangeListener(
     // with no URL change yet to compare with — and it touches module state only.
     const openQueue = queueOfPath(url);
     const thisQueue = openQueue.inQueue ? openQueue.subQueueId ?? '' : null;
+    if (thisQueue === null) queueVisit++; // FORK (2026-12-25)
     if (thisQueue === null || (lastQueue !== null && thisQueue !== lastQueue)) resetSessionItemCounter?.();
     lastQueue = thisQueue;
     // Entering a queue: forget the editor selection, or a queue command run in the
@@ -734,13 +743,20 @@ async function enterQueueInLightMode(
     isPriorityReviewDoc: boolean;
     /** FORK (87789a0 sync): starts the prefetch — never call primeQueuePrefetch here (runQueueEnter). */
     prime: () => void;
+    /** FORK (2026-12-25): the queue was left, or another entered, since this entry began (queueVisit). */
+    over: () => boolean;
   }
 ): Promise<void> {
-  const { scopeForItemSelection, scopeForPriorityCalc, isPriorityReviewDoc, prime } = queue;
+  const { scopeForItemSelection, scopeForPriorityCalc, isPriorityReviewDoc, prime, over } = queue;
   // FORK (87789a0 sync, Deviation 13): the full scope, as in every version of this fork. Upstream's
   // quick one leaves out the sources, tagged Rems and backlinks of the Rems INSIDE the document,
   // and with them their Incremental Rems.
-  const buildScope = FORK_FEATURES.quickDocumentScope ? buildLightScope : buildComprehensiveScope;
+  // FORK (2026-12-25): and no longer than the queue is open — after a big folder's queue was left, the
+  // plugin went on asking for half a minute, and the next queue waited for its first item meanwhile.
+  const buildScope = (rnPlugin: ReactRNPlugin, scopeRemId: RemId) =>
+    FORK_FEATURES.quickDocumentScope
+      ? buildLightScope(rnPlugin, scopeRemId)
+      : buildComprehensiveScope(rnPlugin, scopeRemId, over);
 
   const incRems: SlimIncRem[] =
     (await plugin.storage.getSession<SlimIncRem[]>(allIncrementalRemSlimKey)) ??
@@ -758,6 +774,11 @@ async function enterQueueInLightMode(
   const scopeStartedAt = Date.now();
   const itemSelectionScope = await buildScope(plugin, scopeForItemSelection);
   const scopeMs = Date.now() - scopeStartedAt;
+  // FORK (2026-12-25): from here on everything is written over what the queue open now has.
+  if (over()) {
+    console.log(`QUEUE ENTER (Light Mode): stopped after ${scopeMs}ms, the queue is no longer open.`);
+    return;
+  }
   await plugin.storage.setSession(currentScopeRemIdsKey, Array.from(itemSelectionScope));
   // The prefetch needs only the scope. Fire-and-forget, as in Full Mode.
   prime();
@@ -774,6 +795,7 @@ async function enterQueueInLightMode(
           ? itemSelectionScope
           : await buildScope(plugin, scopeForPriorityCalc);
   }
+  if (over()) return; // FORK (2026-12-25)
   if (priorityCalcScope.size > 0) {
     await plugin.storage.setSession(priorityCalcScopeRemIdsKey, Array.from(priorityCalcScope));
   }
@@ -800,10 +822,13 @@ export function registerQueueEnterListener(
   // in which GetNextCard could serve one of them again. primeQueuePrefetch resets the
   // prefetch state synchronously before it builds, so marking right after each call lands
   // after the reset and before any candidate exists (the build excludes seen rems).
+  // FORK (2026-12-25): `visit` — the entry's number, taken from `queueVisit` when it began.
   const runQueueEnter = async (
     { subQueueId: rawSubQueueId }: { subQueueId?: string },
+    visit: number,
     restoreShown?: RemId[]
   ) => {
+    const over = () => visit !== queueVisit;
     // FORK (2026-11-15, reproduced live): RemNote can ask GetNextCard for the first items before
     // this handler gets here — twice within 3 ms when a document's queue was opened — and the
     // resets below (resetSessionItemCounter, then each prime) would forget them: the item RemNote
@@ -825,6 +850,7 @@ export function registerQueueEnterListener(
     // alike. primeQueuePrefetch forgets what this visit has already handed out, so that is taken
     // before it — with whatever GetNextCard served while the scope was read — and marked after it.
     const prime = () => {
+      if (over()) return; // FORK (2026-12-25): the prefetch is the next visit's by now
       carryServed(); // FORK (2026-11-15)
       void primeQueuePrefetch(plugin, subQueueId);
       restoreShownAfterPrime(); // FORK (10297b3 sync)
@@ -839,6 +865,7 @@ export function registerQueueEnterListener(
     // An editor selection must not outrank the first cards (see registerURLChangeListener).
     await clearSelectionCache(plugin);
 
+    if (over()) return; // FORK (2026-12-25)
     resetSessionItemCounter();
     await clearSeenItems(plugin);
 
@@ -849,6 +876,7 @@ export function registerQueueEnterListener(
       isPriorityReviewDoc,
     } = await resolveQueueScopes(plugin, subQueueId);
 
+    if (over()) return; // FORK (2026-12-25)
     await plugin.storage.setSession(currentSubQueueIdKey, subQueueId || null);
     await plugin.storage.setSession('originalScopeId', originalScopeId);
     await plugin.storage.setSession('isPriorityReviewDoc', isPriorityReviewDoc);
@@ -860,6 +888,7 @@ export function registerQueueEnterListener(
         scopeForPriorityCalc,
         isPriorityReviewDoc,
         prime, // FORK (87789a0 sync)
+        over, // FORK (2026-12-25)
       });
       return;
     }
@@ -1110,6 +1139,7 @@ export function registerQueueEnterListener(
   let heardEntry = 'none' as 'none' | 'early' | 'complete';
 
   plugin.event.addListener(AppEvents.QueueEnter, undefined, async (data: { subQueueId?: string }) => {
+    const visit = ++queueVisit; // FORK (2026-12-25)
     if (heardEntry === 'none') heardEntry = 'early'; // from here on the stored lists are this visit's
     // FORK (2026-10-11, reproduced live): a 🔄 swap never outlives its queue session.
     // resetQueueSession clears both keys on QueueExit, but leaving the queue by navigation
@@ -1127,7 +1157,7 @@ export function registerQueueEnterListener(
     await plugin.storage.setSession(queueLeftAfterReviewKey, null);
     const listLoaded = await plugin.storage.getSession<boolean>('inc_rem_cache_fully_loaded');
     heardEntry = listLoaded ? 'complete' : 'early'; // FORK (2026-12-23)
-    await runQueueEnter(data);
+    await runQueueEnter(data, visit);
     // FORK (2026-12-23, R-061): after the entry, which works on the cache as it is; the prefetch
     // recounts by itself when the cache changes (lib/queue_prefetch.ts), and the counter with it.
     void catchUpIncRemCache(plugin, 'queue entry');
@@ -1183,6 +1213,7 @@ export function registerQueueEnterListener(
       const url = await plugin.window.getURL();
       const openQueue = queueOfPath(url);
       if (!openQueue.inQueue || heardEntry === 'complete') return;
+      const visit = ++queueVisit; // FORK (2026-12-25)
       const loaded = await plugin.storage.getSession<boolean>('inc_rem_cache_fully_loaded');
       if (!loaded) {
         console.warn(
@@ -1222,7 +1253,10 @@ export function registerQueueEnterListener(
       // Incremental Rems from outside the document were served in it, and a document with no
       // flashcards stayed on RemNote's finished screen (the empty-queue rescue waits for a
       // prefetch primed for ITS queue).
-      await runQueueEnter({ subQueueId: openQueue.subQueueId }, shown);
+      await runQueueEnter({ subQueueId: openQueue.subQueueId }, visit, shown);
+      // FORK (2026-12-25, reproduced live): the queue was left meanwhile, or opened again. What the
+      // old visit had shown was marked in the new one here, which then never served it.
+      if (visit !== queueVisit) return;
       // Again afterwards: idempotent, and it covers a run in which neither prime was reached.
       if (shown.length) markShownThisSession(plugin, shown);
       // FORK (2026-12-23, R-066): RemNote may be on its finished screen by now, with these items due.
