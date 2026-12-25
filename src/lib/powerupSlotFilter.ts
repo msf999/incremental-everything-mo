@@ -3,7 +3,7 @@
 // These slots (Priority, Next Rep Date, Sources, PDF Metadata, View Modes, etc.) add clutter.
 
 import { RNPlugin, PluginRem, RemId, BuiltInPowerupCodes, PowerupSlotCodeMap } from '@remnote/plugin-sdk';
-import { powerupCode, prioritySlotCode, nextRepDateSlotCode, repHistorySlotCode, originalIncrementalDateSlotCode, dismissedPowerupCode, dismissedHistorySlotCode, dismissedDateSlotCode, videoExtractPowerupCode, videoExtractUrlSlotCode, videoExtractStartSlotCode, videoExtractEndSlotCode } from './consts';
+import { powerupCode, prioritySlotCode, nextRepDateSlotCode, repHistorySlotCode, originalIncrementalDateSlotCode, firstAddedSlotCode, rotationSlotCode, dismissedPowerupCode, dismissedHistorySlotCode, dismissedDateSlotCode, videoExtractPowerupCode, videoExtractUrlSlotCode, videoExtractStartSlotCode, videoExtractEndSlotCode } from './consts';
 import { CARD_PRIORITY_CODE, PRIORITY_SLOT, SOURCE_SLOT, LAST_UPDATED_SLOT } from './card_priority/types';
 import { safeRemTextToString } from './pdfUtils';
 import { getPowerupSlotByCodeSafe } from './powerup_slot_compat';
@@ -14,7 +14,9 @@ import { getPowerupSlotByCodeSafe } from './powerup_slot_compat';
 const PLUGIN_POWERUP_SLOT_CONFIGS = [
   {
     powerupCode: powerupCode, // 'incremental'
-    slotCodes: [prioritySlotCode, nextRepDateSlotCode, repHistorySlotCode, originalIncrementalDateSlotCode]
+    // FORK (2026-12-25): the fork's First Added and Rotation too (Deviation 3). Without them their rows
+    // passed for an item's own children: "2 direct children" in the queue for one with nothing under it.
+    slotCodes: [prioritySlotCode, nextRepDateSlotCode, repHistorySlotCode, originalIncrementalDateSlotCode, firstAddedSlotCode, rotationSlotCode]
   },
   {
     powerupCode: CARD_PRIORITY_CODE, // 'cardPriority'
@@ -80,6 +82,8 @@ const PLUGIN_SLOT_NAME_OWNERS: Array<[string, string]> = [
   ['Next Rep Date', powerupCode],
   ['History', powerupCode],
   ['Created', powerupCode],
+  ['First Added', powerupCode], // FORK (2026-12-25)
+  ['Rotation', powerupCode], // FORK (2026-12-25)
   ['Priority', CARD_PRIORITY_CODE],
   ['Priority Value', CARD_PRIORITY_CODE],
   ['Priority Source', CARD_PRIORITY_CODE],

@@ -333,6 +333,7 @@ export function ExtractViewer({ rem, plugin, topRightClearance = 0 }: ExtractVie
     setMetadata(null);
     // MOBILE-EXPERIMENT M2: no statistics pass on phones (see lib/mobile_experiments.ts).
     if (M2_COMPACT_FOOTER) return;
+    let cancelled = false; // FORK (2026-12-25): the item is gone, stop asking about it
 
     const calculateMetadata = async () => {
       console.log("[ExtractViewer] Starting OPTIMIZED metadata calculation (using cache)...");
@@ -357,6 +358,10 @@ export function ExtractViewer({ rem, plugin, topRightClearance = 0 }: ExtractVie
       // OPTIMIZATION: Use the pre-built cache instead of calling rem.getCards() for each rem
       // The cache already contains cardCount for each rem
       const allCardInfos = await plugin.storage.getSession<CardPriorityInfo[]>(allCardPriorityInfoKey) || [];
+      // FORK (2026-12-25): with card priorities off (Light Mode, always on here) nothing fills that list, and
+      // the footer said "0 flashcards" whatever was under the item. Then each Rem is asked after all: 1 s for
+      // 6,000 Rems, and what it leaves out is mostly cards that are switched off or have lost their answer.
+      const cardsAreListed = allCardInfos.length > 0;
 
       // Build a map of remId -> card count for rems in our scope
       const cardCountByRemId = new Map<string, number>();
@@ -374,6 +379,7 @@ export function ExtractViewer({ rem, plugin, topRightClearance = 0 }: ExtractVie
 
       // Process in batches - but now we only need to check hasPowerup, not getCards
       for (let i = 0; i < remsToProcess.length; i += BATCH_SIZE) {
+        if (cancelled) return; // FORK (2026-12-25)
         const batch = remsToProcess.slice(i, i + BATCH_SIZE);
 
         const batchResults = await Promise.all(
@@ -381,12 +387,15 @@ export function ExtractViewer({ rem, plugin, topRightClearance = 0 }: ExtractVie
             remId: r._id,
             isIncremental: await r.hasPowerup(powerupCode),
             // Use the pre-built map instead of calling getCards()
-            cardCount: cardCountByRemId.get(r._id) || 0,
+            cardCount: cardsAreListed
+              ? cardCountByRemId.get(r._id) || 0
+              : (await r.getCards().catch(() => [])).length, // FORK (2026-12-25)
           }))
         );
 
         for (const result of batchResults) {
-          if (result.isIncremental) {
+          // FORK (2026-12-25): not the item itself, which is in the list for its flashcards.
+          if (result.isIncremental && result.remId !== rem._id) {
             incrementalDescendantsCount++;
           }
           // Use the card count from our map
@@ -404,6 +413,7 @@ export function ExtractViewer({ rem, plugin, topRightClearance = 0 }: ExtractVie
         }
       }
 
+      if (cancelled) return; // FORK (2026-12-25)
       setMetadata({
         childrenCount,
         incrementalChildrenCount,
@@ -420,7 +430,10 @@ export function ExtractViewer({ rem, plugin, topRightClearance = 0 }: ExtractVie
       calculateMetadata().catch(console.error);
     }, 50);
 
-    return () => clearTimeout(timeoutId);
+    return () => {
+      cancelled = true;
+      clearTimeout(timeoutId);
+    };
 
   }, [rem._id, plugin]);
 

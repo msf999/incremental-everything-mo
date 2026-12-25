@@ -50,6 +50,8 @@ import {
   nextRepDateSlotCode,
   repHistorySlotCode,
   originalIncrementalDateSlotCode,
+  firstAddedSlotCode, // FORK (2026-12-25)
+  rotationSlotCode, // FORK (2026-12-25)
   dismissedPowerupCode,
   dismissedHistorySlotCode,
   dismissedDateSlotCode,
@@ -80,6 +82,8 @@ const PLUGIN_SLOT_DISPLAY_NAMES: Record<string, string> = {
   [`${powerupCode}:${nextRepDateSlotCode}`]: 'Next Rep Date',
   [`${powerupCode}:${repHistorySlotCode}`]: 'History',
   [`${powerupCode}:${originalIncrementalDateSlotCode}`]: 'Created',
+  [`${powerupCode}:${firstAddedSlotCode}`]: 'First Added', // FORK (2026-12-25)
+  [`${powerupCode}:${rotationSlotCode}`]: 'Rotation', // FORK (2026-12-25)
   'cardPriority:priority': 'Priority',
   'cardPriority:priorityValue': 'Priority Value',
   'cardPriority:prioritySource': 'Priority Source',
