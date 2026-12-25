@@ -9,6 +9,12 @@
 // below. The rules in lib/mobile_experiments.ts make that overlay scroll, end where the
 // footer line starts, and drop the tree's empty "add a Rem at the top" row.
 // Colours: classes ie-m4-fg / ie-m4-dim, defined by ExtractViewer for both themes.
+//
+// Also what the ✎ Edit panel shows for such a Document on a phone (widgets/extract_editor_float.tsx,
+// 2026-12-25): the outline is the part to write in, and the name stays plain text there too. The
+// SDK's RemRichTextEditor in its place takes the caret but not RemNote's own notion of "text has
+// the focus", and the letters typed into it went to the queue's shortcuts (seen live: one opened
+// "View Documents In").
 
 import { RNPlugin, RemHierarchyEditorTree, useTrackerPlugin } from '@remnote/plugin-sdk';
 import React, { useState } from 'react';
@@ -36,9 +42,11 @@ export const plainText = async (plugin: RNPlugin, richText: unknown): Promise<st
 
 interface MobileDocumentTreeProps {
   remId: string;
+  /** Off in the ✎ Edit panel: MOBILE_DOCVIEW_CLASS's rules place the overlay in the QUEUE's frame. */
+  inQueue?: boolean;
 }
 
-export function MobileDocumentTree({ remId }: MobileDocumentTreeProps) {
+export function MobileDocumentTree({ remId, inQueue = true }: MobileDocumentTreeProps) {
   // undefined while it is read, '' for a Rem without a name.
   const title = useTrackerPlugin(
     async (rp) => {
@@ -88,7 +96,7 @@ export function MobileDocumentTree({ remId }: MobileDocumentTreeProps) {
             width={'100%'}
             height={'100%'}
             remId={remId}
-            className={`${MOBILE_DOCVIEW_CLASS} ${MOBILE_TREE_CLASS}`}
+            className={inQueue ? `${MOBILE_DOCVIEW_CLASS} ${MOBILE_TREE_CLASS}` : MOBILE_TREE_CLASS}
           />
         </div>
       </div>

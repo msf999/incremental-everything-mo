@@ -6,6 +6,18 @@ import '../rn_theme_vars.css';
 import { extractEditorTargetKey } from '../lib/consts';
 import { closeExtractEditor, ExtractEditorTarget } from '../lib/extract_editor';
 import { FloatingPosition, useFloatingWidgetDrag } from '../lib/floating_widget_drag';
+// FORK (2026-12-25, MOBILE-EXPERIMENT M7): a plain Document on a phone.
+import { MobileDocumentTree } from '../components/MobileDocumentTree';
+import { mobileExperiment, remnoteViewFor } from '../lib/mobile_experiments';
+import { isPhone } from '../lib/phone';
+
+/**
+ * FORK (2026-12-25, MOBILE-EXPERIMENT M7): on a phone RemNote's document page throws for a plain
+ * Document and left this panel empty (reproduced in RemNote's phone layout), so such a Rem is drawn
+ * as its name and outline there, as in the queue's own view. Phones only: a tablet's page draws it,
+ * name and properties to edit included.
+ */
+const OUTLINE_FOR_DOCUMENTS = isPhone && mobileExperiment('documentsAsTree');
 
 /**
  * The Extract Editor (lib/extract_editor.ts has the why): RemNote's own document page
@@ -38,6 +50,24 @@ function ExtractEditorFloat() {
     if (target?.position) positionRef.current = { ...target.position };
   }, [target?.at]);
   const startDrag = useFloatingWidgetDrag(plugin, floatingWidgetId, positionRef);
+
+  // FORK (2026-12-25, MOBILE-EXPERIMENT M7): which of the two views this Rem gets. Nothing is drawn
+  // before that is known: a page that throws would take the outline's place.
+  const [view, setView] = useState<{ remId: string; kind: 'page' | 'tree' } | null>(null);
+  const targetRemId = target?.remId;
+  useEffect(() => {
+    if (!targetRemId || !OUTLINE_FOR_DOCUMENTS) return;
+    let cancelled = false;
+    void (async () => {
+      const rem = await plugin.rem.findOne(targetRemId).catch(() => undefined);
+      const kind = rem ? await remnoteViewFor(rem) : 'page';
+      if (!cancelled) setView({ remId: targetRemId, kind });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [targetRemId, plugin]);
+  const viewKind = !OUTLINE_FOR_DOCUMENTS ? 'page' : view?.remId === targetRemId ? view?.kind : null;
 
   if (!target) return null;
   const { width, height, compact } = target;
@@ -120,12 +150,18 @@ function ExtractEditorFloat() {
       {!compact && bar}
       {/* The host draws the page over this box, at this size. */}
       <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
-        <DocumentViewer
-          key={target.remId}
-          documentId={target.remId as RemId}
-          width="100%"
-          height={height - BAR - 2}
-        />
+        {viewKind === 'tree' ? ( // MOBILE-EXPERIMENT M7
+          <div style={{ height: height - BAR - 2 }}>
+            <MobileDocumentTree key={target.remId} remId={target.remId} inQueue={false} />
+          </div>
+        ) : viewKind === 'page' ? (
+          <DocumentViewer
+            key={target.remId}
+            documentId={target.remId as RemId}
+            width="100%"
+            height={height - BAR - 2}
+          />
+        ) : null}
       </div>
       {compact && bar}
     </div>

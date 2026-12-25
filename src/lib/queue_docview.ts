@@ -45,8 +45,9 @@
 //    a document, which adds a bullet on click, takes no clicks. Writing happens where RemNote
 //    does track the focus: upstream's editor panel over the card (✎ Edit; rule 3) and the preview
 //    popup (Ctrl+P, widgets/inc_rem_preview.tsx), both verified with the same keys. Not in
-//    RemNote's phone and tablet apps (lib/mobile_experiments.ts, `isMobileApp`): there is no
-//    Ctrl+P there, and ✎ Edit has not been tried on a phone yet.
+//    RemNote's phone and tablet apps (lib/mobile_experiments.ts, `isMobileApp`): the request
+//    was about a computer's keys. ✎ Edit works in both layouts (2026-12-25, emulated), and a
+//    tablet's outline of a Document can also be written in where it stands.
 //
 // Both rules also go on the page of a RemNote video Rem in the queue (components/
 // NativeVideoViewer.tsx; owner decision 2026-11-15, "the same should apply"). On RemNote 1.30 that

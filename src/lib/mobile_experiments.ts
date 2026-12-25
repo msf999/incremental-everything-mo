@@ -28,7 +28,8 @@
 // a statement, a JSX element or a style spread; the tag is on its first line) — and repeat
 // until `tsc` is back to its baseline and `grep -rn MOBILE-EXPERIMENT src/` finds nothing.
 
-import { RNPlugin } from '@remnote/plugin-sdk';
+import type { PluginRem, RNPlugin } from '@remnote/plugin-sdk';
+import { EXTRACT_EDITOR_FLOAT } from './consts';
 
 export const MOBILE_EXPERIMENTS = {
   /**
@@ -100,6 +101,32 @@ const RUN_ON_DESKTOP_FOR_TESTING = false;
 export const mobileExperiment = (name: keyof typeof MOBILE_EXPERIMENTS): boolean =>
   MOBILE_EXPERIMENTS[name] && (isMobileApp || RUN_ON_DESKTOP_FOR_TESTING);
 
+// M7: RemNote opens a Rem that has one of these powerups as its source — an uploaded file
+// (PDF), a video, a web link, an audio recording, a shared article or outline — and that
+// page draws on a phone, also for a Document (checked for the PDF and the link in the
+// phone layout, 2026-11-14). Such a Rem keeps RemNote's document page.
+const LEARNING_SOURCE_POWERUPS = ['f', 'vi', 'b', 'au', 'ssa', 'sslo'];
+
+/**
+ * M7: which of RemNote's views can draw this Rem — its document page, or its outline of the
+ * Rem's children for a plain Document, for which that page throws on a phone. Always the page
+ * outside RemNote's phone and tablet apps. Asked by the queue's view (ExtractViewer) and, on
+ * phones, by the ✎ Edit panel (extract_editor_float): a tablet's document page does draw a
+ * Document, so the panel keeps it there.
+ */
+export async function remnoteViewFor(rem: PluginRem): Promise<'page' | 'tree'> {
+  if (!mobileExperiment('documentsAsTree')) return 'page';
+  try {
+    const [isDocument, ...sources] = await Promise.all([
+      rem.isDocument(),
+      ...LEARNING_SOURCE_POWERUPS.map((code) => rem.hasPowerup(code)),
+    ]);
+    return isDocument && !sources.some(Boolean) ? 'tree' : 'page';
+  } catch {
+    return 'page'; // Unreadable: RemNote's document page, as before M7.
+  }
+}
+
 /**
  * The class the queue's document view asks RemNote to put on its overlay. RemNote copies
  * a fake embed's `className` prop onto the overlay element it creates, which is the only
@@ -151,10 +178,13 @@ const OVERLAY_EDGES_CSS = `
 // transform to the top of the plugin's frame — over its breadcrumb row; the tag row is
 // `[data-cy="tag-configure-options-collapse-button"]`, a flex row of `whitespace-nowrap`
 // pieces; the tab bar is the `#below-toolbar-portal` child holding the "Go home" button.
+// The ✎ Edit panel shows the same page and brings the tab bar up too, while the queue's own
+// view is paused (2026-12-25: it covered the info bar).
 const QUEUE_PAGE_CSS = `
 .ie-queue-docview .rn-page-header-mobile { display: none !important; }
 .ie-queue-docview [data-cy="tag-configure-options-collapse-button"] { flex-wrap: wrap !important; row-gap: 2px; }
-body:has(.ie-queue-docview) #below-toolbar-portal > div:has(button[data-test="Go home"]) { display: none !important; }
+body:has(.ie-queue-docview) #below-toolbar-portal > div:has(button[data-test="Go home"]),
+body:has(iframe[src*="widgetName=${EXTRACT_EDITOR_FLOAT}"]) #below-toolbar-portal > div:has(button[data-test="Go home"]) { display: none !important; }
 `;
 
 // M9: RemNote's Beautiful-queue header on a phone (RemNote 1.30: a 68 px box holding

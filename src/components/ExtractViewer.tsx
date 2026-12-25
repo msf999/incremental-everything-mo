@@ -12,7 +12,7 @@ import {
   getDescendantsExcludingSlots
 } from '../lib/powerupSlotFilter';
 import { CardPriorityInfo } from '../lib/card_priority';
-import { MOBILE_DOCVIEW_CLASS, MOBILE_FOOTER_HEIGHT, isMobileApp, mobileExperiment, tagMobileDocumentOverlay } from '../lib/mobile_experiments'; // MOBILE-EXPERIMENT
+import { MOBILE_DOCVIEW_CLASS, MOBILE_FOOTER_HEIGHT, isMobileApp, mobileExperiment, remnoteViewFor, tagMobileDocumentOverlay } from '../lib/mobile_experiments'; // MOBILE-EXPERIMENT
 import { queueDocviewClassName } from '../lib/queue_docview'; // FORK (2026-11-14)
 // FORK (b01355e sync, Deviation 19): upstream's editor over the card, opened from the footer.
 import { closeExtractEditor, ExtractEditorTarget, openExtractEditor } from '../lib/extract_editor';
@@ -44,12 +44,6 @@ const MIN_OVERLAY_LIFETIME_MS = 1000;
 const overlayClassProps = (turn: number) => ({
   className: queueDocviewClassName(turn, !isMobileApp) + (tagMobileDocumentOverlay() ? ` ${MOBILE_DOCVIEW_CLASS}` : ''),
 });
-// M7: RemNote opens a Rem that has one of these powerups as its source — an uploaded file
-// (PDF), a video, a web link, an audio recording, a shared article or outline — and that
-// page draws on a phone, also for a Document (checked for the PDF and the link in the
-// phone layout, 2026-11-14). Such a Rem keeps RemNote's document page.
-const LEARNING_SOURCE_POWERUPS = ['f', 'vi', 'b', 'au', 'ssa', 'sslo'];
-
 // MOBILE-EXPERIMENT M1: the inline equivalents of the Tailwind classes on the same
 // elements, for a frame RemNote's stylesheet never reaches. The section's overflow and
 // min-height matter most: without them its grid row grows with the overlay RemNote sizes
@@ -220,15 +214,9 @@ export function ExtractViewer({ rem, plugin, topRightClearance = 0 }: ExtractVie
     if (!M7_DOCUMENT_TREE) return;
     let cancelled = false;
     const remId = rem._id;
-    Promise.all([rem.isDocument(), ...LEARNING_SOURCE_POWERUPS.map((code) => rem.hasPowerup(code))]).then(
-      ([isDocument, ...sources]) => {
-        if (!cancelled) setViewFact({ remId, kind: isDocument && !sources.some(Boolean) ? 'tree' : 'page' });
-      },
-      () => {
-        // Unreadable: RemNote's document page, as before M7.
-        if (!cancelled) setViewFact({ remId, kind: 'page' });
-      }
-    );
+    void remnoteViewFor(rem).then((kind) => {
+      if (!cancelled) setViewFact({ remId, kind });
+    });
     return () => {
       cancelled = true;
     };
