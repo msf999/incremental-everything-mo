@@ -607,8 +607,8 @@ export function AnswerButtons() {
   }, [currentRemId]);
 
   // FORK (2026-08-14, bug-hunt #46): close the offset picker when the card
-  // changes. The widget is NOT remounted per card — the note state directly above
-  // proves it, since it has to reset itself — so the row stayed open across a
+  // changes. RemNote gives every item of its queue a new frame, but 🔄 Another puts a second one
+  // into the frame of the first (seen live, 2026-12-26) — so the row stayed open across a
   // transition, still labelled for the previous mode ("Skip to (no review)") on a
   // brand-new item. The chosen value/unit deliberately persist; only the open
   // state resets.
@@ -660,6 +660,8 @@ export function AnswerButtons() {
   // desktop app often does not show (2026-12-25).
   const nextTitle = hasInvalidRotation
     ? `Next (normal schedule): ${ROTATION_HELP_SHORT}`
+    : rotationWords.length > 46 // several dates in a year
+    ? `Next (Opt+T) — Rotation: ${rotationWords.length > 95 ? `${rotationWords.slice(0, 94)}…` : rotationWords}`
     : 'Next (Cmd/Ctrl+Right or Opt+T): record the review and move on' +
       (rotationWords ? ` — Rotation: ${rotationWords}` : '');
 
@@ -867,8 +869,8 @@ export function AnswerButtons() {
     border: '1px solid var(--rn-clr-green, #16a34a)',
   };
   const openTitle = shouldSkipRemDocumentForOpenEditor
-    ? 'Open external link(s) in new tab(s), then advance the queue (title ends with "(OpenLink)" — no Rem document tab)'
-    : 'Open (Ctrl+G): open this Rem in the editor, then move on ("(OpenLink)" at the end of a title opens its links instead)';
+    ? 'Open (Ctrl+G): record the review, open the link(s) in new tab(s) and move on — the title ends with "(OpenLink)"'
+    : 'Open (Ctrl+G): record the review and open this Rem in the editor ("(OpenLink)" at a title\'s end opens its links)';
   const newTabTitle = shouldSkipRemDocumentForOpenEditor
     ? 'Open in a new tab (Ctrl+Shift+G): open the external link(s) in new tab(s), record the review and move on'
     : 'Open in a new tab (Ctrl+Shift+G): record the review, open this Rem in a new browser tab, and move on here';
@@ -972,7 +974,7 @@ export function AnswerButtons() {
               title="Open: open this Rem in the editor without re-reviewing it — its schedule stays as it is"
               onChevronClick={() => runExclusive(openInNewTabWithoutReview)}
               chevronContent={<NewTabIcon size={15} />}
-              chevronTitle="Open in a new tab (Ctrl+Shift+G): open this Rem in a new browser tab and move on, without re-reviewing it — its schedule stays as it is"
+              chevronTitle="Open in a new tab (Ctrl+Shift+G): open this Rem in a new browser tab and move on — no review, same schedule"
               chevronDisabled={isBusy}
             >
               {face('Open', <OpenIcon size={ICON_SIZE} />)}
@@ -1093,7 +1095,7 @@ export function AnswerButtons() {
         <Button
           variant="secondary"
           disabled={isBusy}
-          title="Another item (Opt+R): draw a different due one from a new shuffle; this one goes back in — no review, no reschedule"
+          title="Another item (Opt+R): show a different due one instead; this one goes back in — no review, no reschedule"
           onClick={() => runExclusive(async () => {
             const result = await requestAnotherIncRem(plugin, rem._id);
             if (result.outcome === 'none') await plugin.app.toast(NO_OTHER_ITEM_MESSAGE);

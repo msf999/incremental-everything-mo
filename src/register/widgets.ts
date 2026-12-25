@@ -1,5 +1,5 @@
 import { QueueItemType, ReactRNPlugin, WidgetLocation } from '@remnote/plugin-sdk';
-import { pluginIframeSelector, noIncRemTimerKey, pageRangeWidgetId, parentSelectorWidgetId, parentPickWidgetId, historyMoveWidgetId, powerupCode, priorityGraphPowerupCode, incremNotesSidebarWidgetId, enableMasteryDrillId, pluginHubWidgetId, onboardingTipsWidgetId, cardVideoPowerupCode, mcScissorsWidgetId, mcAssertionsWidgetId, menuHubWidgetId, READ_ALOUD_POPUP, AUDIO_PLAYLIST_FLOAT, EXTRACT_EDITOR_FLOAT, FIND_FIGURE_POPUP, SEND_IMAGE_POPUP, LINK_FIGURES_POPUP, FIGURE_REFERENCE_POPUP, FIGURE_VIEW_POPUP, FIGURE_SUGGEST_FLOAT, FIGURE_PIN_HOTSPOT, corpusFigureImagesPowerupCode } from '../lib/consts';
+import { pluginIframeSelector, noIncRemTimerKey, incRemDisabledDeviceKey, pageRangeWidgetId, parentSelectorWidgetId, parentPickWidgetId, historyMoveWidgetId, powerupCode, priorityGraphPowerupCode, incremNotesSidebarWidgetId, enableMasteryDrillId, pluginHubWidgetId, onboardingTipsWidgetId, cardVideoPowerupCode, mcScissorsWidgetId, mcAssertionsWidgetId, menuHubWidgetId, READ_ALOUD_POPUP, AUDIO_PLAYLIST_FLOAT, EXTRACT_EDITOR_FLOAT, FIND_FIGURE_POPUP, SEND_IMAGE_POPUP, LINK_FIGURES_POPUP, FIGURE_REFERENCE_POPUP, FIGURE_VIEW_POPUP, FIGURE_SUGGEST_FLOAT, FIGURE_PIN_HOTSPOT, corpusFigureImagesPowerupCode } from '../lib/consts';
 import { getIESetting } from '../lib/settings';
 import { screenFittedHeight, screenFittedWidth } from '../lib/utils';
 import { CLUSTER_EXTRA_DETAIL_WIDGET } from '../lib/cluster_extra_detail';
@@ -400,10 +400,18 @@ export async function registerWidgets(plugin: ReactRNPlugin, opts?: { superLight
 
   await plugin.app.registerCSS('queue-below-top-bar', QUEUE_BELOW_TOP_BAR_CSS);
   await plugin.app.registerCSS('queue-toolbar-frame', TOOLBAR_FRAME_CSS);
-  // FORK (R-018): not while a "No Inc Rem" countdown runs — it lives in the chip's frame, with the ✕ that ends it.
+  // FORK (R-018): not while a "No Inc Rem" countdown runs — it lives in the chip's frame, with the ✕ that ends it —
+  // nor (2026-12-26) while Incremental Rems are off on this device: the notice that says so, and turns them on
+  // again, is in that frame too. That switch is kept on the device, which no tracker follows; both places that
+  // flip it write 'queue-refresh-trigger' right after.
   plugin.track(async (rp) => {
     const countdownEnds = (await rp.storage.getSynced<number>(noIncRemTimerKey)) ?? 0;
-    await plugin.app.registerCSS('queue-chip-narrow', countdownEnds > Date.now() ? '' : QUEUE_CHIP_NARROW_CSS);
+    await rp.storage.getSynced('queue-refresh-trigger');
+    const offHere = await plugin.storage.getLocal<boolean>(incRemDisabledDeviceKey).catch(() => false);
+    await plugin.app.registerCSS(
+      'queue-chip-narrow',
+      offHere || countdownEnds > Date.now() ? '' : QUEUE_CHIP_NARROW_CSS
+    );
   });
   await plugin.app.registerCSS('sidebar-end-padding', SIDEBAR_END_PADDING_CSS);
   await plugin.app.registerCSS('history-row-no-select', HISTORY_ROW_NO_SELECT_CSS);

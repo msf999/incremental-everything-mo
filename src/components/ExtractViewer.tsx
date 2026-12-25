@@ -7,10 +7,7 @@ import { powerupCode, allCardPriorityInfoKey, extractEditorTargetKey, extractEdi
 import type { ExtractEditorRequest, IncRemPreviewOpen } from '../lib/consts';
 import { QueueBreadcrumb } from './QueueBreadcrumb'; // FORK (2026-10-11): ancestors with RemNote's icons
 import { keepFocusWithRemNote } from '../lib/keep_focus_with_remnote'; // FORK (2026-10-11)
-import {
-  getChildrenExcludingSlots,
-  getDescendantsExcludingSlots
-} from '../lib/powerupSlotFilter';
+import { rowsUnderItem } from '../lib/rows_under_item'; // FORK (2026-12-26): in place of upstream's powerupSlotFilter calls
 import { CardPriorityInfo } from '../lib/card_priority';
 import { MOBILE_DOCVIEW_CLASS, MOBILE_FOOTER_HEIGHT, isMobileApp, mobileExperiment, remnoteViewFor, tagMobileDocumentOverlay } from '../lib/mobile_experiments'; // MOBILE-EXPERIMENT
 import { queueDocviewClassName } from '../lib/queue_docview'; // FORK (2026-11-14)
@@ -324,8 +321,21 @@ export function ExtractViewer({ rem, plugin, itemId = rem._id, topRightClearance
   // 2. EFFECT FOR DEFERRED METADATA CALCULATION (Statistics)
   // OPTIMIZED: Uses allCardPriorityInfoKey cache instead of per-rem getCards()
   // -----------------------------------------------------------
+  // FORK (2026-12-26): counted again once an edit is over, in ✎ Edit or in the preview; the old figures stay meanwhile.
+  const beingEdited = editingHere || previewOpenHere;
+  const wasEditedRef = useRef(false);
+  const [editsDone, setEditsDone] = useState(0);
   useEffect(() => {
-    setMetadata(null);
+    if (beingEdited) wasEditedRef.current = true;
+    else if (wasEditedRef.current) {
+      wasEditedRef.current = false;
+      setEditsDone((n) => n + 1);
+    }
+  }, [beingEdited]);
+  const countedRemRef = useRef('');
+  useEffect(() => {
+    if (countedRemRef.current !== rem._id) setMetadata(null);
+    countedRemRef.current = rem._id;
     // MOBILE-EXPERIMENT M2: no statistics pass on phones (see lib/mobile_experiments.ts).
     if (M2_COMPACT_FOOTER) return;
     let cancelled = false; // FORK (2026-12-25): the item is gone, stop asking about it
@@ -334,12 +344,12 @@ export function ExtractViewer({ rem, plugin, itemId = rem._id, topRightClearance
       console.log("[ExtractViewer] Starting OPTIMIZED metadata calculation (using cache)...");
       const startTime = Date.now();
 
-      // UPDATED: Filter out powerup slots from descendants
-      const descendants = await getDescendantsExcludingSlots(plugin, rem);
+      // FORK (2026-12-26): without the properties of the user's own tags too, and stopped with the item
+      // (lib/rows_under_item.ts, in place of upstream's getDescendants- and getChildrenExcludingSlots).
+      const rows = await rowsUnderItem(plugin, rem, () => cancelled);
+      if (!rows) return;
+      const { children, descendants } = rows;
       const descendantsCount = descendants.length;
-
-      // UPDATED: Filter out powerup slots from children
-      const children = await getChildrenExcludingSlots(plugin, rem);
       const childrenCount = children.length;
 
       const remsToProcess = [rem, ...descendants];
@@ -380,7 +390,7 @@ export function ExtractViewer({ rem, plugin, itemId = rem._id, topRightClearance
         const batchResults = await Promise.all(
           batch.map(async (r) => ({
             remId: r._id,
-            isIncremental: await r.hasPowerup(powerupCode),
+            isIncremental: await r.hasPowerup(powerupCode).catch(() => false), // FORK (2026-12-26): the catch
             // Use the pre-built map instead of calling getCards()
             cardCount: cardsAreListed
               ? cardCountByRemId.get(r._id) || 0
@@ -430,7 +440,7 @@ export function ExtractViewer({ rem, plugin, itemId = rem._id, topRightClearance
       clearTimeout(timeoutId);
     };
 
-  }, [rem._id, plugin]);
+  }, [rem._id, plugin, editsDone]);
 
 
   // -----------------------------------------------------------

@@ -7,6 +7,7 @@ import { IncrementalRem } from '../lib/incremental_rem';
 import { parseRotation, nextRotationDate } from '../lib/rotation'; // FORK (2026-11-14)
 import { rotationWeekendId } from '../lib/consts'; // FORK (2026-11-21)
 import { useIESetting } from '../lib/settings'; // FORK (2026-11-21)
+import { calendarDaysUntil } from '../lib/calendar_days'; // FORK (2026-12-26)
 import { describeScheduler, ResolvedScheduler } from '../lib/scheduler_core';
 dayjs.extend(duration);
 
@@ -79,7 +80,10 @@ export function NextRepTime(props: NextRepTimeProps): React.ReactElement {
   }, [props.rem.remId, props.rem.rotation, props.rem.nextRepDate, weekend]);
 
   const duration = dayjs.duration(dayjs(nextTime).diff(dayjs()));
-  const longVersion = durationToHumanReadable(duration);
+  // FORK (2026-12-26): a next date is a day, not a moment. At ten in the evening the one for tomorrow is two
+  // hours away, and the button said "24 hrs"; days are counted, as everywhere else in the plugin.
+  const days = nextTime === undefined ? 0 : calendarDaysUntil(nextTime);
+  const longVersion = days > 0 && days < 30 ? numberWithLabel(days, 'day') : durationToHumanReadable(duration);
   const shortVersion = longVersion.replace(/mins/g, 'min').replace(/hours/g, 'hrs');
   const described = props.showScheduler && scheduler ? describeScheduler(scheduler) : null;
   if (props.stacked) {

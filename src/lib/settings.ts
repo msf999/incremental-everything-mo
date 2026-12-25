@@ -831,6 +831,7 @@ export const IE_SETTINGS_SCHEMA: Record<IESettingId, SettingSpec> = {
   [collapseQueueTopBar]: {
     kind: 'boolean',
     group: 'queue',
+    reloadRequired: true, // FORK (2026-12-26): it is read once, when the plugin starts
     title: 'Collapse Queue Top Bar (IncRem only)',
     description:
       'Frees vertical space during Incremental Rem review by collapsing the queue top bar to a ' +

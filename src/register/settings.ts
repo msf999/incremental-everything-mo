@@ -309,7 +309,12 @@ export async function registerPluginSettings(plugin: ReactRNPlugin, opts: { ids:
   // so they are unaffected by whether anything was registered above.
 
   if (await getIESetting(plugin, collapseQueueTopBar)) {
-    await plugin.app.registerCSS(collapseTopBarCssId, COLLAPSE_TOP_BAR_CSS + COLLAPSE_BEAUTIFUL_TOP_BAR_CSS); // FORK: + the Beautiful queue
+    // FORK: + the Beautiful queue. (2026-12-26) Upstream's rule, too, only where there is a pointer that hovers:
+    // on a touch screen the strip locked the whole bar away.
+    await plugin.app.registerCSS(
+      collapseTopBarCssId,
+      `@media (hover: hover) {${COLLAPSE_TOP_BAR_CSS}}${COLLAPSE_BEAUTIFUL_TOP_BAR_CSS}`
+    );
   }
   if (await getIESetting(plugin, hideCardPriorityTagSettingId)) {
     await plugin.app.registerCSS(hideCardPriorityTagId, HIDE_CARD_PRIORITY_CSS);
