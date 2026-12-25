@@ -33,8 +33,9 @@ const IS_FOLDER_PROPERTY_CODE = 'f';
 // RemNote's own pictures. They load in the plugin's frame like any image (checked
 // 2026-10-11); offline, the image fails and the icon is simply left out.
 const REMNOTE_ASSETS = 'https://www.remnote.com';
-// Any pictographic code point; native emoji always contain one.
-const EMOJI = /\p{Extended_Pictographic}/u;
+// What an emoji always contains: a pictographic code point — or, for a flag, two regional
+// indicators, and for a keycap (1️⃣) the enclosing key, neither of which counts as pictographic.
+const EMOJI = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u;
 
 export interface RemIconFacts {
   /** The Bullet Icon as stored, or ''. */
@@ -93,8 +94,7 @@ export function ownIcon(facts: RemIconFacts): RemIcon | null {
   if (!value) return null;
   if (value.includes('offline_assets/emoji/folder')) return { kind: 'image', src: remnotePicture(value, '-filled') };
   if (value.includes('offline_assets/emoji/')) return { kind: 'image', src: remnotePicture(value, '') };
-  if (/^https?:\/\//i.test(value)) return { kind: 'image', src: value };
-  // A short string carrying an emoji; anything longer is not an icon we can draw.
+  // RemNote's picker offers those pictures and emojis, nothing else (1.30.24).
   return EMOJI.test(value) && value.length <= 16 ? { kind: 'emoji', text: value } : null;
 }
 
