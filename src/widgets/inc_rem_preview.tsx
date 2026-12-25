@@ -54,6 +54,11 @@ function IncRemPreview() {
     const onKeyDown = (e: KeyboardEvent) => {
       const togglesPreview = e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'p';
       if (e.key !== 'Escape' && !togglesPreview) return;
+      // RemNote also hands this frame a copy (isTrusted false) of every key pressed in its own page
+      // inside the popup. A Ctrl+P there has run the command, which closes the popup. Acting on the
+      // copy as well took the "I am open" mark away first: the command then found nothing open and
+      // opened the preview again (reproduced live, 2026-12-25).
+      if (togglesPreview && !e.isTrusted) return;
       e.preventDefault();
       void plugin.storage.setSession(incRemPreviewOpenKey, null);
       void plugin.widget.closePopup();
