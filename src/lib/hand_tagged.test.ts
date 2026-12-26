@@ -188,7 +188,8 @@ describe('a Rem tagged #Incremental by hand', () => {
       pasted('f', 'section');
       session.set(OPERATION_ACTIVE_KEY, Date.now() + 60_000); // the other job is at work …
       noteHandTagged(plugin, 'f');
-      await run();
+      // Shorter than its 30 tries, which take 1 ms each here: after them a flag left behind stops nothing.
+      await run(10);
       assert.equal(text('f', 'priority'), undefined);
       session.set(OPERATION_ACTIVE_KEY, false); // … and done
       for (let i = 0; i < 200 && text('f', 'priority') === undefined; i++) await run(10);
