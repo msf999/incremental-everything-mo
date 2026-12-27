@@ -48,9 +48,18 @@ let announcedAt = 0;
 /** When the queue's screen last changed: any card, or another Rem in the same slot (🔄). */
 let changedAt = 0;
 let lastAnnounced: string | undefined;
+const onChange: (() => void)[] = [];
 
 /** Anything noted before this belongs to an item that has left the screen. */
 export const queueItemChangedAt = (): number => changedAt;
+
+/** (2026-12-27) Runs `fn` whenever that time moves on (lib/second_press.ts). */
+export const onQueueItemChange = (fn: () => void): void => void onChange.push(fn);
+
+function itemHasChanged(): void {
+  changedAt = Date.now();
+  for (const fn of onChange) fn();
+}
 
 /** When RemNote last put something else on its queue screen (0: a flashcard). */
 export const queueItemLoadedAt = (): number => loadedAt;
@@ -59,12 +68,12 @@ export function registerQueueItemTracking(plugin: RNPlugin): void {
   plugin.event.addListener(AppEvents.QueueLoadCard, undefined, (data: { cardId?: string } | undefined) => {
     // A flashcard's event carries its card id: nothing of ours is coming.
     loadedAt = data?.cardId ? 0 : Date.now();
-    changedAt = Date.now();
+    itemHasChanged();
   });
   plugin.track(async (rp) => {
     const name = (await rp.storage.getSession<string>(currentIncRemKey)) || undefined;
     if (name) announcedAt = Date.now();
-    if (name && name !== lastAnnounced) changedAt = Date.now();
+    if (name && name !== lastAnnounced) itemHasChanged();
     lastAnnounced = name;
   });
 }

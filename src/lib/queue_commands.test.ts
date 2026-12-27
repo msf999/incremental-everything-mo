@@ -4,7 +4,8 @@
  */
 import { makeQueue } from './sdk_test_commands';
 import { pause } from './sdk_test_fakes';
-import { describe, it } from 'node:test';
+import { nextRepDateSlotCode, powerupCode } from './consts';
+import { after, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 describe('a review by keyboard', () => {
@@ -63,5 +64,53 @@ describe('a command that opens a popup', () => {
     w.moveOn();
     await w.press('reschedule-incremental');
     assert.deepEqual(w.popups.map((p) => p.remId), ['B']);
+  });
+});
+
+describe('Opt+X on the item on screen (2026-12-27)', () => {
+  after(() => require('./second_press').endSecondPress()); // its clock would keep this process waiting
+  const ASKS = /^Press Opt\+X again to dismiss "/;
+
+  it('says on its card what a second press will do, and does nothing yet', async () => {
+    const w = await makeQueue(['A', 'B', 'C']);
+    await w.press('toggle-incremental');
+    await pause(20);
+    assert.match(w.card() ?? 'no card', ASKS);
+    assert.deepEqual([w.onScreen(), w.jobs(), w.toasts], ['A', [], []]);
+  });
+
+  it('pressed twice, dismisses it and takes the card away', async () => {
+    const w = await makeQueue(['A', 'B', 'C']);
+    await w.press('toggle-incremental');
+    await pause(20);
+    await w.press('toggle-incremental');
+    await pause(20);
+    assert.deepEqual([w.onScreen(), w.jobs(), w.card()], ['B', ['dismiss A'], undefined]);
+  });
+
+  it('a press that comes to nothing takes the card away too', async () => {
+    const w = await makeQueue(['A', 'B', 'C']);
+    await w.press('toggle-incremental');
+    await pause(20);
+    // Reviewed on another device meanwhile: such an item is not dismissed from here.
+    const inThreeDays = await w.plugin.date.getDailyDoc(new Date(Date.now() + 3 * 86400000));
+    await (await w.plugin.rem.findOne('A')).setPowerupProperty(powerupCode, nextRepDateSlotCode, [{ i: 'q', _id: inThreeDays._id }]);
+    await w.press('toggle-incremental');
+    await pause(20);
+    assert.match(w.toasts.join(), /^Already reviewed/);
+    assert.deepEqual([w.onScreen(), w.jobs(), w.card()], ['A', [], undefined]);
+  });
+
+  it('asks again for the item that has come meanwhile', async () => {
+    const w = await makeQueue(['A', 'B', 'C']);
+    await w.press('toggle-incremental');
+    await pause(20);
+    await w.press('skip-in-queue');
+    await pause(20);
+    assert.equal(w.card(), undefined, 'the question went with its item');
+    await w.press('toggle-incremental');
+    await pause(20);
+    assert.match(w.card() ?? 'no card', ASKS);
+    assert.deepEqual([w.onScreen(), w.jobs()], ['B', []]);
   });
 });

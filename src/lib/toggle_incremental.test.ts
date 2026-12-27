@@ -1,6 +1,6 @@
 /** FORK-ONLY (2026-12-23): Opt+X in the queue — what it asks for a second press (toggle_incremental.ts). */
-import './sdk_test_env';
-import { beforeEach, describe, it } from 'node:test';
+import './sdk_test_fakes';
+import { after, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { powerupCode } from './consts';
 
@@ -27,21 +27,33 @@ replace('./queue_text_selection', 'wordsSelectedInQueue', async () => undefined)
 replace('./incremental_rem', 'getIncrementalRemFromRem', async () => ({ nextRepDate: 0 }));
 replace('./pdfUtils', 'safeRemTextToString', async (_p: unknown, text: string[]) => text.join(''));
 const { resolveTogglePlan } = require('./toggle_incremental') as typeof import('./toggle_incremental');
+const { askForSecondPress, endSecondPress } = require('./second_press') as typeof import('./second_press');
 
 const plugin = {
-  window: { getURL: async () => '/flashcards/doc' },
+  window: {
+    getURL: async () => '/flashcards/doc',
+    openFloatingWidget: async () => 'card', isFloatingWidgetOpen: async () => true, closeFloatingWidget: async () => undefined,
+  },
+  app: { registerCSS: async () => undefined },
+  event: { addListener: () => undefined },
+  storage: { setSession: async () => undefined },
+  queue: { getCurrentQueueScreenType: async () => 1 },
   editor: { getSelection: async () => undefined, getCaretPosition: async () => box },
   rem: {
     findOne: async (id: string) => ({ _id: id, text: [id], hasPowerup: async (code: string) => code === powerupCode && incremental.has(id) }),
   },
 } as any;
+/** As the command does it (register/commands.ts; run for real in queue_commands.test.ts). */
 const press = async () => {
   const plan = await resolveTogglePlan(plugin);
-  return plan.kind === 'none' ? plan.message : plan.kind;
+  if (plan.kind === 'ask') askForSecondPress(plugin, plan.key, plan.message);
+  else endSecondPress();
+  return plan.kind === 'none' || plan.kind === 'ask' ? plan.message : plan.kind;
 };
 const ASKS_TO_MAKE = 'Words selected on a flashcard cannot be extracted. Press Opt+X again to make its whole Rem incremental.';
 
 describe('Opt+X on a flashcard', () => {
+  after(endSecondPress); // its clock would keep this process waiting
   const realNow = Date.now;
   let clock = 0;
   beforeEach(async () => {

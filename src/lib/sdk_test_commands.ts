@@ -3,7 +3,10 @@
  * (register/commands.ts). Used by queue_commands.test.ts. (From the review of 2026-12-25.)
  */
 import { ns, pause, quiet } from './sdk_test_fakes';
-import { currentIncRemKey, nextRepDateSlotCode, powerupCode, prioritySlotCode, repHistorySlotCode } from './consts';
+import {
+  currentIncRemKey, nextRepDateSlotCode, pendingReviewJobQueueKey, powerupCode, prioritySlotCode, repHistorySlotCode,
+  SECOND_PRESS_FLOAT, secondPressKey,
+} from './consts';
 
 const DAY = 86400000;
 const dayId = (d: Date) => `day ${new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10)}`;
@@ -17,6 +20,10 @@ export interface World {
   left: string[];
   popups: { id: string; remId: string }[];
   toasts: string[];
+  /** What the card for a second Opt+X says, while it is up. */
+  card: () => string | undefined;
+  /** What was handed to the background: `dismiss A`. */
+  jobs: () => string[];
   reviews: (id: string) => number;
   press: (commandId: string) => Promise<void>;
   /** What a widget writes into session storage. */
@@ -42,6 +49,7 @@ export async function makeQueue(ids: string[]): Promise<World> {
   const listeners: Record<string, ((d: any) => void)[]> = {};
   const trackers: { keys: Set<string>; run: () => Promise<void> }[] = [];
   const commands = new Map<string, () => Promise<void>>();
+  const floats = new Map<string, string>();
   let at = 0;
 
   const storage = {
@@ -70,7 +78,12 @@ export async function makeQueue(ids: string[]): Promise<World> {
     richText: ns({ toString: async (t: any[]) => (t ?? []).filter((x) => typeof x === 'string').join(''), rem: (r: any) => ({ value: async () => [{ i: 'q', _id: r._id }] }) }),
     date: ns({ getDailyDoc: async (d: Date) => rem(dayId(d)) }),
     kb: ns({ getCurrentKnowledgeBaseData: async () => ({ _id: 'kb' }) }),
-    window: ns({ getURL: async () => 'https://www.remnote.com/flashcards' }),
+    window: ns({
+      getURL: async () => '/flashcards',
+      openFloatingWidget: async (name: string) => (floats.set(`${name} ${floats.size}`, name), `${name} ${floats.size - 1}`),
+      isFloatingWidgetOpen: async (id: string) => floats.has(id),
+      closeFloatingWidget: async (id: string) => void floats.delete(id),
+    }),
     queue: ns({
       getCurrentQueueScreenType: async () => (ids[at] ? 15 : undefined),
       inLookbackMode: async () => false,
@@ -98,6 +111,8 @@ export async function makeQueue(ids: string[]): Promise<World> {
   const w: World = {
     plugin, mountMs: 0, writeMs: 0, left: [], popups: [], toasts: [],
     onScreen: () => ids[at],
+    card: () => ([...floats.values()].includes(SECOND_PRESS_FLOAT) ? (session.get(secondPressKey) as any)?.message : undefined),
+    jobs: () => ((session.get(pendingReviewJobQueueKey) as any[]) ?? []).map((job) => `${job.kind} ${job.remId}`),
     reviews: (id) => JSON.parse(slots.get(id)![repHistorySlotCode][0]).length - 1,
     press: async (id) => commands.get(id)!(),
     setSession: storage.setSession,

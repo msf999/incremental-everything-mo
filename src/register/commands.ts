@@ -224,6 +224,7 @@ import { CARD_PRIORITY_CODE } from '../lib/card_priority/types';
 import { batchPriorityTargetRemIdsKey, titleCaseAcronymsId, remnoteEnvironmentId } from '../lib/consts';
 import { requestAnotherIncRem, NO_OTHER_ITEM_MESSAGE, ANOTHER_TIMEOUT_MESSAGE } from '../lib/queue_swap'; // FORK (Deviation 16)
 import { describeTogglePlan, resolveTogglePlan } from '../lib/toggle_incremental'; // FORK (2026-10-10)
+import { askForSecondPress, endSecondPress } from '../lib/second_press'; // FORK (2026-12-27)
 import type { QueueCommandTarget } from '../lib/queue_target'; // FORK (2026-10-10)
 // FORK (10297b3 sync): upstream's Next and Dismiss bodies became background review jobs
 // (lib/incremental_rem/review_jobs.ts) and dropped these imports. The fork's keyboard Next
@@ -3761,12 +3762,18 @@ export async function registerCommands(plugin: ReactRNPlugin) {
     action: async () => runQueueActionOnce(async () => {
       if (Date.now() - lastToggleEndedAt < TOGGLE_COOLDOWN_MS) return;
       // The cooldown starts only after a press that CHANGED something. A press that only
-      // showed a toast — notably the queue's "press Opt+X again to dismiss" — must let the
+      // said something — notably the queue's "Press Opt+X again to dismiss" — must let the
       // confirming press through however quickly it follows.
       let acted = false;
       try {
         const plan = await resolveTogglePlan(plugin);
         console.log(`[Toggle] ${describeTogglePlan(plan)}`);
+        // (2026-12-27) On a card, and only as long as it is up does a second press count.
+        if (plan.kind === 'ask') {
+          askForSecondPress(plugin, plan.key, plan.message);
+          return;
+        }
+        endSecondPress();
         if (plan.kind === 'none') {
           await plugin.app.toast(plan.message);
           return;

@@ -23,6 +23,7 @@ import { safeRemTextToString } from './pdfUtils';
 import { QueueCommandTarget, resolveQueueCommandTarget } from './queue_target';
 import { isQueuePage } from './queue_url';
 import { forgetWordsSelectedInQueue, wordsSelectedInQueue } from './queue_text_selection';
+import { isSecondPress } from './second_press';
 
 export type TogglePlan =
   /** A text range or a reader selection: extract it. */
@@ -36,12 +37,10 @@ export type TogglePlan =
   | { kind: 'dismissQueueTarget'; target: QueueCommandTarget; why: string }
   /** Dismiss these rems: no review recorded, the queue does not advance. */
   | { kind: 'dismiss'; remIds: string[]; why: string }
+  /** Not before a second press (confirmInQueue); `message` goes on the card of second_press.ts. */
+  | { kind: 'ask'; key: string; message: string; why: string }
   /** Nothing to do; `message` is shown as a toast. */
   | { kind: 'none'; message: string; why: string };
-
-// In the queue every Opt+X dismissal waits for a second press: see confirmInQueue.
-const QUEUE_CONFIRM_WINDOW_MS = 6000;
-let pendingInQueue: { key: string; at: number } | null = null;
 
 export async function resolveTogglePlan(plugin: ReactRNPlugin): Promise<TogglePlan> {
   const url = (await plugin.window.getURL()) || '';
@@ -62,10 +61,8 @@ export async function resolveTogglePlan(plugin: ReactRNPlugin): Promise<TogglePl
   // A text range is always an extract of that text, never a dismissal of the rem the
   // text sits in. Reader selections (PDF / web) go the same way, to a highlight.
   if (selection?.type === SelectionType.Text && selection.range.start !== selection.range.end) {
-    // Used once: after the extract the words carry its highlight and pin. And a dismissal that
-    // was waiting for its second press is off.
+    // Used once: after the extract the words carry its highlight and pin.
     forgetWordsSelectedInQueue();
-    pendingInQueue = null;
     return { kind: 'extract', selection, why: 'text range' };
   }
   if (selection && selection.type !== SelectionType.Text && selection.type !== SelectionType.Rem) {
@@ -155,7 +152,8 @@ const WORDS_ON_CARD = 'Words selected on a flashcard cannot be extracted.';
 
 /**
  * In the queue a dismissal happens only on the SECOND Opt+X within a few seconds; the
- * first shows a toast saying so (owner request, 2026-10-10). A dismissal is the one
+ * first shows a card saying so (owner request, 2026-10-10; "Keep two presses" and the card
+ * in place of a toast, 2026-12-27: second_press.ts). A dismissal is the one
  * hard-to-undo outcome of the toggle — the item leaves the queue with its review
  * recorded — and the queue is where it is easiest to trigger by accident. One case
  * made it concrete: text selected inside a PDF item is invisible to plugins, so Opt+X
@@ -177,22 +175,15 @@ async function confirmInQueue(
       : plan.kind === 'dismiss' || (plan.kind === 'make' && wordsOnCard)
         ? plan.remIds
         : null;
-  if (!remIds) {
-    pendingInQueue = null;
-    return plan;
-  }
+  if (!remIds) return plan;
 
   const key = `${plan.kind === 'make' ? 'make' : 'dismiss'} ${[...remIds].sort().join(',')}`;
-  const now = Date.now();
-  if (pendingInQueue?.key === key && now - pendingInQueue.at < QUEUE_CONFIRM_WINDOW_MS) {
-    pendingInQueue = null;
-    return plan;
-  }
-  pendingInQueue = { key, at: now };
+  if (await isSecondPress(key)) return plan;
 
   if (plan.kind === 'make') {
     return {
-      kind: 'none',
+      kind: 'ask',
+      key,
       message: `${WORDS_ON_CARD} Press Opt+X again to make its whole Rem incremental.`,
       why: 'queue: words selected on the flashcard',
     };
@@ -209,7 +200,8 @@ async function confirmInQueue(
     }
   }
   return {
-    kind: 'none',
+    kind: 'ask',
+    key,
     message: `Press Opt+X again to dismiss ${what}.${note}`,
     why: `queue: dismissal waits for a second press (${plan.why})`,
   };

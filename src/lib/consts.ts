@@ -614,6 +614,10 @@ export type QueueRowAction = { remId: string; at: number };
 // FORK (2026-12-23): the queue widget now mounted (its widgetInstanceId), so that the index frame can ask
 // RemNote where on the page it lies: lib/queue_text_selection.ts, a cursor left in the queue's view.
 export const queueWidgetInstanceKey = 'queue-widget-instance';
+// FORK (2026-12-27): the small card on which Opt+X in the queue asks for its second press, and what it says
+// (lib/second_press.ts).
+export const SECOND_PRESS_FLOAT = 'second_press_float';
+export const secondPressKey = 'second-press';
 // Same arrangement for cluster_extra_detail: the widget sets the key while it draws
 // the tested cluster member's Extra Card Details, and index.tsx hides RemNote's own.
 export const clusterExtraDetailCssId = 'incremental-everything-cluster-extra-detail';

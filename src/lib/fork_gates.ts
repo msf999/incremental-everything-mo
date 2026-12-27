@@ -20,7 +20,7 @@
 
 import type { ReactRNPlugin } from '@remnote/plugin-sdk';
 import { WidgetLocation } from '@remnote/plugin-sdk';
-import { incRemPreviewWidgetId, INC_REM_PREVIEW_SIZE } from './consts'; // FORK (2026-11-14): the preview popup
+import { incRemPreviewWidgetId, INC_REM_PREVIEW_SIZE, SECOND_PRESS_FLOAT } from './consts'; // FORK: its own widgets below
 
 /**
  * One boolean per upstream subsystem. true = behave like upstream.
@@ -916,6 +916,11 @@ export async function registerForkWidgets(plugin: ReactRNPlugin) {
   // where typing cannot reach the queue's keys (widgets/inc_rem_preview.tsx).
   await plugin.app.registerWidget(incRemPreviewWidgetId, WidgetLocation.Popup, {
     dimensions: { width: INC_REM_PREVIEW_SIZE.width, height: INC_REM_PREVIEW_SIZE.height },
+  });
+
+  // FORK (2026-12-27): "Press Opt+X again to dismiss …", opened and closed by lib/second_press.ts.
+  await plugin.app.registerWidget(SECOND_PRESS_FLOAT, WidgetLocation.FloatingWidget, {
+    dimensions: { width: 'auto', height: 'auto' },
   });
 
   if (FORK_FEATURES.combinedHistoryTab) {
