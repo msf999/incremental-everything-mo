@@ -305,7 +305,7 @@ export const FORK_IE_GROUPS: Record<string, { label: string; blurb: string }> = 
   },
   advanced: {
     label: 'Advanced',
-    blurb: 'Rarely changed. Both take effect after reloading RemNote.',
+    blurb: 'Rarely changed.', // (2026-12-28) each row says itself whether RemNote must be reloaded
   },
 };
 
@@ -450,6 +450,9 @@ const GROUPS: GateGroup[] = [
       'image_scan_popup',
       'pin_source_views_popup',
       'follow_queue_bar', // 10297b3 sync
+      // 2026-12-28: the "Document Notes" tab of the right sidebar. It said "Click 📝 while reviewing a PDF/HTML", and
+      // the 📝 belongs to the reader; nothing here writes the key it waits for.
+      'increm_notes_sidebar',
     ],
     css: [
       'pdf-inc-highlight-styling',
@@ -584,6 +587,8 @@ const GROUPS: GateGroup[] = [
       'delete-empty-ecd-rems',
       'debug-probe-ecd',
       'toggle-priority-band-logging',
+      // 2026-12-28: Set Priority (Opt+P) without its questions: on a flashcard its popup said "Loading…" for ever.
+      'force-open-priority',
     ],
     widgets: ['debug', 'jump_to_rem_input', 'card_enablement_audit', 'empty_ecd_popup'],
   },
@@ -700,6 +705,12 @@ const GROUPS: GateGroup[] = [
     // 282e8e4 sync: the ↪ move's pick card (the ↪ button itself: repetition_history.tsx).
     enabled: FORK_FEATURES.historyMove,
     widgets: ['history_move_floating'],
+  },
+  {
+    // 2026-12-28: upstream hides the Statistics plugin's queue button on a phone, by a setting this fork's window does
+    // not show. Another plugin's button is left alone here.
+    enabled: false,
+    css: ['statistics-queue-button'],
   },
   {
     // 87789a0 sync

@@ -434,7 +434,11 @@ async function loadRemData(
         rem.getCards().catch(() => [] as Card[]),
     ]);
     const incHistory = isInc ? await readIncHistoryRaw(rem) : [];
-    const dismHistory = isDism ? await readDismHistoryRaw(rem) : [];
+    // FORK (2026-12-28): a Rem with both tags holds the same reviews under each. They count once.
+    const counted = new Set(incHistory.map((entry) => `${entry?.date}|${entry?.eventType ?? ''}`));
+    const dismHistory = (isDism ? await readDismHistoryRaw(rem) : []).filter(
+        (entry) => !counted.has(`${entry?.date}|${entry?.eventType ?? ''}`)
+    );
     return {
         id: rem._id,
         parentId: rem.parent || null,

@@ -11,6 +11,11 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import { PRIORITY_GRAPH_DATA_KEY_PREFIX } from '../lib/consts';
+import { FORK_FEATURES } from '../lib/fork_gates'; // FORK (2026-12-28)
+
+// FORK (2026-12-28, Deviation 13): with card priorities off no card is counted, and the graph said of every document that
+// it has none ("Rems with Cards: 0"). Its card half is drawn with them only.
+const WITH_CARDS = FORK_FEATURES.cardSurface;
 
 interface GraphDataPoint {
   range: string;
@@ -61,12 +66,16 @@ function PriorityBinTooltip({ active, payload, label }: any) {
       <div style={{ marginLeft: 8 }}>
         Due: {data.incRemDue ?? 0} · Processed: {data.incRemNotDue ?? 0} ({incPct}%)
       </div>
-      <div style={{ color: CARD_DUE_COLOR, fontWeight: 600, marginTop: 4 }}>
-        Rems with Cards: {cardTotal}
-      </div>
-      <div style={{ marginLeft: 8 }}>
-        Due: {data.cardDue ?? 0} · Processed: {data.cardNotDue ?? 0} ({cardPct}%)
-      </div>
+      {WITH_CARDS && (
+        <>
+          <div style={{ color: CARD_DUE_COLOR, fontWeight: 600, marginTop: 4 }}>
+            Rems with Cards: {cardTotal}
+          </div>
+          <div style={{ marginLeft: 8 }}>
+            Due: {data.cardDue ?? 0} · Processed: {data.cardNotDue ?? 0} ({cardPct}%)
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -162,13 +171,13 @@ export function PriorityDistributionGraphComponent({ documentId }: { documentId:
             />
 
             {/* Right Y-Axis for Rems with Cards */}
-            <YAxis
+            {WITH_CARDS && <YAxis
               yAxisId="right"
               orientation="right"
               stroke={CARD_DUE_COLOR}
               allowDecimals={false}
               label={{ value: 'Rems with Cards', angle: 90, position: 'insideRight', fill: CARD_DUE_COLOR, fontSize: 10 }}
-            />
+            />}
 
             <Tooltip content={<PriorityBinTooltip />} />
             <Legend verticalAlign="top" height={36} />
@@ -176,8 +185,8 @@ export function PriorityDistributionGraphComponent({ documentId }: { documentId:
             {/* Stacked bars: processed (bottom, lighter), due (top, saturated) */}
             <Bar yAxisId="left" stackId="incRem" dataKey="incRemNotDue" name="IncRems · Processed" fill={INC_REM_NOT_DUE_COLOR} />
             <Bar yAxisId="left" stackId="incRem" dataKey="incRemDue" name="IncRems · Due" fill={INC_REM_DUE_COLOR} />
-            <Bar yAxisId="right" stackId="card" dataKey="cardNotDue" name="Cards · Processed" fill={CARD_NOT_DUE_COLOR} />
-            <Bar yAxisId="right" stackId="card" dataKey="cardDue" name="Cards · Due" fill={CARD_DUE_COLOR} />
+            {WITH_CARDS && <Bar yAxisId="right" stackId="card" dataKey="cardNotDue" name="Cards · Processed" fill={CARD_NOT_DUE_COLOR} />}
+            {WITH_CARDS && <Bar yAxisId="right" stackId="card" dataKey="cardDue" name="Cards · Due" fill={CARD_DUE_COLOR} />}
 
           </BarChart>
         </ResponsiveContainer>

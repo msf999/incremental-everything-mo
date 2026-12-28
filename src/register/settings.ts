@@ -24,8 +24,10 @@ import {
 } from '../lib/settings';
 
 const hideCardPriorityTagId = 'hide-card-priority-tag';
+// FORK (2026-12-28): the tag's own pill, not every pill of a Rem that has the tag, as upstream has it for Incremental
+// (registerTagBadgeCSS in lib/ui_helpers.ts, which also hides the pill inside the Tag Bar).
 const HIDE_CARD_PRIORITY_CSS = `
-  [data-rem-tags~="cardpriority"] .hierarchy-editor__tag-bar__tag {
+  [data-test="Applied Powerup Pill CardPriority"].hierarchy-editor__tag-bar__tag {
   display: none; }
 `;
 
@@ -97,8 +99,10 @@ const SHOW_DISMISSED_INDICATOR_CSS = `
 `;
 
 const hideDismissedTagId = 'hide-dismissed-tag';
+// FORK (2026-12-28): its own pill only (as above): the user's own tags on a dismissed Rem stay.
 const HIDE_DISMISSED_TAG_CSS = `
-  [data-rem-tags~="dismissed"] .hierarchy-editor__tag-bar__tag {
+  [data-test="Applied Powerup Pill Dismissed"].hierarchy-editor__tag-bar__tag,
+  [data-rem-tags~="dismissed" i] [data-test="Tag Bar"] .hierarchy-editor__tag-bar__tag:has(.rem-powerup-icon) {
     display: none;
   }
 `;

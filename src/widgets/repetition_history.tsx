@@ -4,6 +4,7 @@ import { withHoverTips } from '../components/HoverTipLayer';
 import { IncrementalRep, repCountsForStats, entryCountsForStats, hasMovedTime } from '../lib/incremental_rem/types';
 import { FORK_FEATURES } from '../lib/fork_gates';
 import { formatDuration } from '../lib/utils';
+import { addDays } from '../lib/calendar_days'; // FORK (2026-12-28)
 import dayjs from 'dayjs';
 import { getIncrementalRemFromRem } from '../lib/incremental_rem';
 import {
@@ -492,7 +493,7 @@ function HistoryEntryDialog({
     React.useEffect(() => {
         if (!schedulingAvailable || nextRepTouched.current) return;
         const days = suggestedInterval ?? 1;
-        setNextRepStr(dayjs(sessionMs + days * MS_PER_DAY).format('YYYY-MM-DD'));
+        setNextRepStr(dayjs(addDays(sessionMs, days)).format('YYYY-MM-DD')); // FORK (2026-12-28): calendar days
     }, [schedulingAvailable, sessionMs, suggestedInterval]);
 
     const durationSeconds =
