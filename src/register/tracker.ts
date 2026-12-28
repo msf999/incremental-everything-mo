@@ -2,7 +2,7 @@ import { ReactRNPlugin } from '@remnote/plugin-sdk';
 import { FORK_FEATURES } from '../lib/fork_gates'; // FORK (282e8e4 sync)
 import { loadIncrementalRemCache, writeIncRemCaches, applyIncRemCacheChanges } from '../lib/incremental_rem/cache';
 import { PriorityChangeEvent } from '../lib/priority_history';
-import { incrementalQueueActiveKey, currentIncRemKey, powerupCode, pendingPrioritySaveKey, pendingCardPriorityRemovalKey, pendingPriorityDeltaQueueKey, incRemCacheReloadKey, pendingIntervalBatchSaveKey, pendingIncRemCreateTailKey, pendingReviewJobQueueKey, pendingIncRemTransferTailKey, pendingReadAloudJobsKey, pendingUpscaleJobsKey, pendingImageScanJobsKey, pendingFindSourcesJobsKey, pendingFindSourcesWritesKey, enableFlashcardPrioritisationId, priorityBandColorsReloadKey } from '../lib/consts';
+import { failedReviewJobsKey, queueDismissalKey, QueueDismissal, incrementalQueueActiveKey, currentIncRemKey, powerupCode, pendingPrioritySaveKey, pendingCardPriorityRemovalKey, pendingPriorityDeltaQueueKey, incRemCacheReloadKey, pendingIntervalBatchSaveKey, pendingIncRemCreateTailKey, pendingReviewJobQueueKey, pendingIncRemTransferTailKey, pendingReadAloudJobsKey, pendingUpscaleJobsKey, pendingImageScanJobsKey, pendingFindSourcesJobsKey, pendingFindSourcesWritesKey, enableFlashcardPrioritisationId, priorityBandColorsReloadKey } from '../lib/consts';
 import { getIESetting } from '../lib/settings';
 import { withQueueMutex } from '../lib/mutex';
 // Static import (NOT dynamic): a dynamic import() of highlightActions emits a separate
@@ -12,9 +12,11 @@ import { withQueueMutex } from '../lib/mutex';
 // bundled into widget entries without issue, so bundling it here is safe and acyclic.
 import { runIncRemCreateTail, IncRemCreateTailJob } from '../lib/highlightActions';
 import { shouldUseLightMode } from '../lib/mobileUtils';
-import { runReviewJob, ReviewJob, IncRemCacheChanges, noteReviewJobsPickedUp, noteReviewJobFinished } from '../lib/incremental_rem/review_jobs'; // FORK: the two note* marks
+import { runReviewJob, ReviewJob, IncRemCacheChanges, noteReviewJobsPickedUp, noteReviewJobFinished, finishQueueDismissal } from '../lib/incremental_rem/review_jobs'; // FORK: the two note* marks, finish…
 import { runIncRemTransferTail, IncRemTransferTailJob } from '../lib/incremental_rem/transfer';
-import { sayNotSaved, showNotice } from '../lib/notice'; // FORK (2026-12-26): sayNotSaved
+import { sayNotSaved, showNoticeSurely } from '../lib/notice'; // FORK (2026-12-26): sayNotSaved
+import { trackAgain, trackJobs, untilAnswered } from '../lib/track'; // FORK (2026-12-28)
+import { OPERATION_ACTIVE_KEY } from '../lib/operation_suppression'; // FORK (2026-12-28)
 import { addDays } from '../lib/calendar_days'; // FORK (2026-12-26)
 import { safeRemTextToString } from '../lib/pdfUtils'; // FORK (2026-12-25)
 import { pendingBatchJobs, ReadAloudJob, runReadAloudJob } from '../lib/read_aloud';
@@ -53,13 +55,26 @@ async function nameForNotice(plugin: ReactRNPlugin, job: ReviewJob): Promise<str
   }
 }
 
+/**
+ * FORK (2026-12-28): `plugin_operation_active`, for which the change listener and the pass over the list stand down.
+ * That it could not be raised is no reason to lose a job; left up, they would stand down for good, so lowering it is
+ * tried until RemNote takes it.
+ */
+const standDown = (plugin: ReactRNPlugin, on: boolean): Promise<void> =>
+  on
+    ? plugin.storage.setSession(OPERATION_ACTIVE_KEY, true).catch(() => undefined)
+    : untilAnswered('the end of a job', () => plugin.storage.setSession(OPERATION_ACTIVE_KEY, false));
+
 export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { superLight?: boolean }) {
+  // FORK (2026-12-28): the trackers below that this fork uses go through lib/track.ts: `trackAgain` for a list of jobs,
+  // `trackJobs` where a popup leaves a single one. With upstream's `plugin.track`, one call refused by RemNote and
+  // every later Reschedule, Dismiss by keyboard and change of priority was handed over, shown as done, and never saved.
   // Super Light Mode (lib/super_light.ts): no IncRem cache to load, and no IncRem in
   // the queue to watch. The job watchers below stay: they write the Rem itself, and
   // their cache steps are no-ops there (lib/incremental_rem/cache.ts).
   const superLight = !!opts?.superLight;
 
-  if (!superLight) plugin.track(async (rp) => {
+  if (!superLight) trackAgain(plugin, 'the load of the list', async (rp) => {
     // Use module-level variable (non-reactive) — does NOT create a reactive dependency.
     // This watcher will only re-run when actual rem data changes, not when the flag changes.
     if (incRemBatchActive) return;
@@ -109,7 +124,7 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
   let pollCount = 0;
   const MAX_POLLS_PER_REM = 60; // 60 polls * 500ms = 30 seconds max per item
 
-  if (!superLight) plugin.track(async (rp) => {
+  if (!superLight) trackAgain(plugin, 'the watch on the tag in the queue', async (rp) => {
     const isQueueActive = await rp.storage.getSession<boolean>(incrementalQueueActiveKey);
     const currentRemId = await rp.storage.getSession<string>(currentIncRemKey);
 
@@ -199,7 +214,7 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
     // decide queue-vs-run, and any gap here lets a second cascade start concurrently.
     cascadeRunning = true;
     incRemBatchActive = true;
-    await plugin.storage.setSession('plugin_operation_active', true);
+    await standDown(plugin, true); // FORK
     try {
       // Drain in a loop rather than recursing from the finally-block. Suppression
       // stays UP for the whole drain — the old recursive version cleared
@@ -256,11 +271,11 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
     } finally {
       cascadeRunning = false;
       incRemBatchActive = false;
-      await plugin.storage.setSession('plugin_operation_active', false);
+      await standDown(plugin, false); // FORK
     }
   };
 
-  plugin.track(async (rp) => {
+  trackAgain(plugin, 'the cascade', async (rp) => {
     const pending = await rp.storage.getSession<string | string[]>('pendingInheritanceCascade');
     if (!pending || (Array.isArray(pending) && pending.length === 0)) return;
 
@@ -284,7 +299,7 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
       // clear it. Returning early here left the flag stuck, permanently
       // suppressing the GlobalRemChanged handler (manual powerup-removal and
       // manual date-edit detection). Mirror the finally before bailing.
-      await plugin.storage.setSession('plugin_operation_active', false);
+      await standDown(plugin, false); // FORK
       return;
     }
 
@@ -300,15 +315,13 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
 
     console.log('[Tracker] Cascade triggered for', remIds.length, 'remId(s)');
     await runCascade([...new Set(remIds)]);
-  });
+  }, () => void standDown(plugin, false)); // FORK (2026-12-28): what handed the Rems over has raised the flag
 
   // Pending priority save watcher
   // priority_light.tsx writes a job here before closing, so that DB writes survive popup teardown.
   // This watcher runs in the persistent index widget, sets plugin_operation_active to suppress
   // GlobalRemChanged during writes, then triggers the inheritance cascade if needed.
-  let prioritySaveRunning = false;
-  plugin.track(async (rp) => {
-    const job = await rp.storage.getSession<{
+  trackJobs<{
       remId?: string;
       /** Batch form (Opt+P / Ctrl+Opt+P over a multi-rem selection). */
       remIds?: string[];
@@ -323,17 +336,11 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
        * defaults to 'popup' rather than 'other'.
        */
       event?: PriorityChangeEvent;
-    }>(pendingPrioritySaveKey);
-
-    if (!job || prioritySaveRunning) return;
-
-    prioritySaveRunning = true;
-    // Clear the job immediately so we don't re-trigger
-    await plugin.storage.setSession(pendingPrioritySaveKey, null);
+    }>(plugin, 'a new priority', pendingPrioritySaveKey, async (job) => {
     // Suppress GlobalRemChanged (cross-iframe) and IncRem cache reload (module-level).
     // incRemBatchActive is non-reactive: clearing it in finally does NOT re-trigger plugin.track().
     incRemBatchActive = true;
-    await plugin.storage.setSession('plugin_operation_active', true);
+    await standDown(plugin, true); // FORK
 
     // Batch form: the chosen priorities applied across a multi-rem selection,
     // routed per rem by what that rem already is — mirroring which sections the
@@ -440,9 +447,8 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
         console.error('[Tracker] pendingPrioritySave (batch) failed:', err);
         void sayNotSaved(plugin, 'Not all of the new priorities could be saved. Please look at them again.', err); // FORK (2026-12-26)
       } finally {
-        prioritySaveRunning = false;
         incRemBatchActive = false;
-        await plugin.storage.setSession('plugin_operation_active', false);
+        await standDown(plugin, false); // FORK
       }
       return;
     }
@@ -503,18 +509,15 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
       console.error('[Tracker] pendingPrioritySave failed:', err);
       void sayNotSaved(plugin, 'The new priority could not be saved. Please try again.', err); // FORK (2026-12-26)
     } finally {
-      prioritySaveRunning = false;
       incRemBatchActive = false; // non-reactive clear — does NOT re-trigger plugin.track()
-      await plugin.storage.setSession('plugin_operation_active', false);
+      await standDown(plugin, false); // FORK
     }
   });
 
   // Pending interval+priority batch save watcher.
   // priority_interval.tsx writes a job { remIds, priority, interval } here before closing.
   // This watcher runs in the persistent index iframe — safe from popup teardown.
-  let intervalBatchSaveRunning = false;
-  plugin.track(async (rp) => {
-    const job = await rp.storage.getSession<{
+  trackJobs<{
       remIds: string[];
       priority: number;
       interval: number;
@@ -527,15 +530,9 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
       foldRemIds?: string[];
       /** Present only when the user changed the scheduler in the popup. */
       scheduler?: import('../lib/scheduler_core').SchedulerChoice;
-    }>(pendingIntervalBatchSaveKey);
-
-    if (!job || intervalBatchSaveRunning) return;
-
-    intervalBatchSaveRunning = true;
-    // Clear immediately to prevent re-trigger on the next track() tick.
-    await plugin.storage.setSession(pendingIntervalBatchSaveKey, null);
+    }>(plugin, 'a new priority and date', pendingIntervalBatchSaveKey, async (job) => {
     incRemBatchActive = true;
-    await plugin.storage.setSession('plugin_operation_active', true);
+    await standDown(plugin, true); // FORK
 
     console.log(`[Tracker] intervalBatchSave: ${job.remIds.length} rem(s), priority=${job.priority}, interval=${job.interval}`);
     try {
@@ -666,9 +663,8 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
       console.error('[Tracker] intervalBatchSave failed:', err);
       void sayNotSaved(plugin, 'The new priority and date could not all be saved. Please look at them again.', err); // FORK (2026-12-26)
     } finally {
-      intervalBatchSaveRunning = false;
       incRemBatchActive = false;
-      await plugin.storage.setSession('plugin_operation_active', false);
+      await standDown(plugin, false); // FORK
     }
   });
 
@@ -679,16 +675,9 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
   // the persistent index widget — off the popup's critical path, surviving popup
   // teardown, and suppressed via plugin_operation_active + incRemBatchActive so they
   // don't trigger the reactive cascade/priority-recompute storm.
-  let incRemCreateTailRunning = false;
-  plugin.track(async (rp) => {
-    const job = await rp.storage.getSession<IncRemCreateTailJob>(pendingIncRemCreateTailKey);
-    if (!job || incRemCreateTailRunning) return;
-
-    incRemCreateTailRunning = true;
-    // Clear immediately so we don't re-trigger on the next track() tick.
-    await plugin.storage.setSession(pendingIncRemCreateTailKey, null);
+  trackJobs<IncRemCreateTailJob>(plugin, 'the rest of a new Rem', pendingIncRemCreateTailKey, async (job) => {
     incRemBatchActive = true;
-    await plugin.storage.setSession('plugin_operation_active', true);
+    await standDown(plugin, true); // FORK
 
     console.log('[Tracker] incRemCreateTail picked up for newRemId:', job.newRemId);
     try {
@@ -697,11 +686,13 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
     } catch (err) {
       console.error('[Tracker] incRemCreateTail failed:', err);
     } finally {
-      incRemCreateTailRunning = false;
       incRemBatchActive = false;
-      await plugin.storage.setSession('plugin_operation_active', false);
+      await standDown(plugin, false); // FORK
     }
   });
+
+  // FORK (2026-12-28): Dismiss in the queue's answer row.
+  trackJobs<QueueDismissal>(plugin, 'a dismissal in the queue', queueDismissalKey, (job) => finishQueueDismissal(plugin, job));
 
   // IncRem review job watcher (lib/incremental_rem/review_jobs.ts): queue Next /
   // Today-Tomorrow drag / Dismiss, Ctrl+D, Cmd+→, Reschedule (Ctrl+J), Execute Repetition
@@ -717,13 +708,14 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
   // reviewJobStateFor).
   let reviewJobsRunning = false;
   const doneReviewJobIds = new Set<string>();
-  plugin.track(async (rp) => {
+  let failedJobs: { id: string; remId: string }[] = []; // FORK (2026-12-28)
+  trackAgain(plugin, 'the review jobs', async (rp) => {
     const queued = await rp.storage.getSession<ReviewJob[]>(pendingReviewJobQueueKey);
     if (!queued || queued.length === 0 || reviewJobsRunning) return;
 
     reviewJobsRunning = true;
     incRemBatchActive = true;
-    await plugin.storage.setSession('plugin_operation_active', true);
+    await standDown(plugin, true); // FORK
     const cascadeRemIds: string[] = [];
     try {
       while (true) {
@@ -731,7 +723,10 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
         if (current.length === 0) break;
         const jobs = current.filter((j) => !doneReviewJobIds.has(j.id));
         noteReviewJobsPickedUp(jobs); // FORK: before the key is cleared, so a job is never unaccounted for
-        await plugin.storage.setSession(pendingReviewJobQueueKey, null);
+        await plugin.storage.setSession(pendingReviewJobQueueKey, null).catch((err) => {
+          jobs.forEach(noteReviewJobFinished); // FORK (2026-12-28): they are still in the key, and the next run takes them
+          throw err;
+        });
 
         const cacheChanges: IncRemCacheChanges = new Map();
         for (const job of jobs) {
@@ -744,13 +739,21 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
           } catch (err) {
             console.error(`[Tracker] reviewJob ${job.kind} failed:`, err);
             const isDismissal = job.kind === 'dismiss';
+            // FORK (2026-12-28): the Rems Table has shown the new date already.
+            failedJobs = [...failedJobs, { id: job.id, remId: job.remId }].slice(-20);
+            void plugin.storage.setSession(failedReviewJobsKey, failedJobs).catch(() => undefined);
             const name = await nameForNotice(plugin, job); // FORK (2026-12-25)
             // A notice, not a popup: the job runs after the surface moved on, and a
             // popup would replace whatever the user has open by now.
-            await showNotice(plugin, {
-              title: isDismissal ? 'Dismissal not saved' : 'Repetition not saved',
+            // FORK (2026-12-28): `showNoticeSurely` never throws; upstream's showNotice did, and the other jobs of this
+            // round, taken out of the key already, were lost with it.
+            await showNoticeSurely(plugin, {
+              // FORK (2026-12-28): a reschedule is no review, and in the editor and the Rems Table nothing was reviewed.
+              title: isDismissal ? 'Dismissal not saved' : job.kind === 'reschedule' ? 'Not saved' : 'Repetition not saved',
               message: isDismissal
                 ? `"${name}" could not be dismissed.`
+                : job.kind === 'reschedule'
+                ? `The new date of "${name}" could not be saved.`
                 : `The review of "${name}" could not be recorded.`,
               detail: err instanceof Error ? err.message : String(err),
               tone: 'error',
@@ -776,7 +779,7 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
     } finally {
       reviewJobsRunning = false;
       incRemBatchActive = false;
-      await plugin.storage.setSession('plugin_operation_active', false);
+      await standDown(plugin, false); // FORK
     }
   });
 
@@ -785,13 +788,13 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
   // host indexes and cascade run here. Same drain loop as the review jobs, with one
   // cache write per round.
   let transferTailRunning = false;
-  plugin.track(async (rp) => {
+  trackAgain(plugin, 'the rest of a transfer', async (rp) => {
     const queued = await rp.storage.getSession<IncRemTransferTailJob[]>(pendingIncRemTransferTailKey);
     if (!queued || queued.length === 0 || transferTailRunning) return;
 
     transferTailRunning = true;
     incRemBatchActive = true;
-    await plugin.storage.setSession('plugin_operation_active', true);
+    await standDown(plugin, true); // FORK
     const cascadeRemIds: string[] = [];
     try {
       while (true) {
@@ -825,7 +828,7 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
     } finally {
       transferTailRunning = false;
       incRemBatchActive = false;
-      await plugin.storage.setSession('plugin_operation_active', false);
+      await standDown(plugin, false); // FORK
     }
   });
 
@@ -935,7 +938,7 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
     // Clear immediately so we don't re-trigger.
     await plugin.storage.setSession(pendingCardPriorityRemovalKey, null);
     incRemBatchActive = true;
-    await plugin.storage.setSession('plugin_operation_active', true);
+    await standDown(plugin, true); // FORK
 
     console.log('[Tracker] pendingCardPriorityRemoval picked up for remId:', remId);
     try {
@@ -957,7 +960,7 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
     } finally {
       cardPriorityRemovalRunning = false;
       incRemBatchActive = false;
-      await plugin.storage.setSession('plugin_operation_active', false);
+      await standDown(plugin, false); // FORK
     }
   });
   // -----------------------------------------------------------------------
@@ -980,12 +983,13 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
   // 3 rapid "decrease" presses → 3 entries with delta −10 each → net −30.
   // -----------------------------------------------------------------------
   let deltaQueueRunning = false;
-  plugin.track(async (rp) => {
+  trackAgain(plugin, 'the priority keys', async (rp) => {
     // Reactive read JUST to wake up the tracker when the queue length changes
     const reactiveQueue = await rp.storage.getSession<Array<any>>(pendingPriorityDeltaQueueKey);
     if (!reactiveQueue || reactiveQueue.length === 0 || deltaQueueRunning) return;
 
     deltaQueueRunning = true;
+    let takenOut = false; // FORK (2026-12-28)
 
     try {
       let snapshot: any[] = [];
@@ -999,13 +1003,15 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
         }
       });
 
+      takenOut = true;
+
       // If another execution already cleared it, bail out
       if (snapshot.length === 0) {
         return;
       }
 
       incRemBatchActive = true;
-      await plugin.storage.setSession('plugin_operation_active', true);
+      await standDown(plugin, true); // FORK
 
       console.log(`[Tracker] deltaQueue: draining ${snapshot.length} entry/entries`);
 
@@ -1126,11 +1132,12 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
       }
     } catch (err) {
       console.error('[Tracker] deltaQueue failed:', err);
+      if (!takenOut) throw err; // FORK (2026-12-28): the presses are still in the key, and the next run takes them
       void sayNotSaved(plugin, 'The new priority could not be saved. Please try again.', err); // FORK (2026-12-26)
     } finally {
       deltaQueueRunning = false;
       incRemBatchActive = false;
-      await plugin.storage.setSession('plugin_operation_active', false);
+      await standDown(plugin, false); // FORK
     }
   });
 }

@@ -3,6 +3,7 @@
  * register/events.ts, register/callbacks.ts and lib/queue_prefetch.ts run together: every call to RemNote takes time,
  * and answers and events arrive in the order RemNote sent them. Used by queue_entry.test.ts. Import it first. (From
  * the review of 2026-12-25.) `LOUD=1` lets the plugin's console lines through; `world.log` holds what happened.
+ * `world.refuse = (call) => boolean` has RemNote refuse a call: 'get <key>', 'set <key>', 'allRemInFolderQueue' (2026-12-28).
  */
 import './sdk_test_env';
 
@@ -91,7 +92,7 @@ export function makeWorld(opts: { lag?: number; items: Item[]; docs: Record<stri
     const mine = frame;
     return new Promise((res) => setTimeout(() => { if (mine !== frame) return; const v = fn(); setTimeout(() => { if (mine === frame) res(v); }, cost + lag / 2); }, lag / 2));
   };
-  const emit = (name: string, data?: any) => setTimeout(() => { for (const l of listeners.get(name) ?? []) l(data); }, lag / 2);
+  const emit = (name: string, data?: any) => setTimeout(() => { for (const l of [...(listeners.get(name) ?? [])]) Promise.resolve(l(data) as any).catch((e: any) => note('A LISTENER HAS THROWN: ' + e?.message)); }, lag / 2);
 
   const rem = (id: string): any => {
     const doc = opts.docs[id];
@@ -106,7 +107,7 @@ export function makeWorld(opts: { lag?: number; items: Item[]; docs: Record<stri
       getChildrenRem: () => call(() => []),
       getDescendants: () => call(lines, doc?.scopeMs ?? 0),
       allRemInDocumentOrPortal: () => call(() => []),
-      allRemInFolderQueue: () => call(() => []),
+      allRemInFolderQueue: () => refused('allRemInFolderQueue') ?? call(() => []),
       getSources: () => call(() => []), taggedRem: () => call(() => []),
       remsBeingReferenced: () => call(() => []), remsReferencingThis: () => call(() => []),
       getPowerupPropertyAsRichText: (_c: string, s: string) => call(() => (s === C.prioritySlotCode ? [String(items.get(id)!.priority)] : [])),
@@ -116,7 +117,9 @@ export function makeWorld(opts: { lag?: number; items: Item[]; docs: Record<stri
   const none = async () => [];
   const bare = { getSources: none, taggedRem: none, remsBeingReferenced: none, remsReferencingThis: none };
 
-  const getSession = (k: string) => call(() => clone(session.get(k)));
+  const refused = (what: string) =>
+    world.refuse?.(what) ? new Promise<any>((_answer, refuse) => setTimeout(() => refuse(new Error('Plugin Error: refused')), lag)) : undefined;
+  const getSession = (k: string) => refused('get ' + k) ?? call(() => clone(session.get(k)));
   const plugin: any = {
     id: 'mo', manifest: { id: 'mo' },
     kb: { getCurrentKnowledgeBaseData: () => call(() => ({ _id: 'kb' })) },
@@ -129,7 +132,7 @@ export function makeWorld(opts: { lag?: number; items: Item[]; docs: Record<stri
       getPowerupSlotByCode: () => call(() => ({ _id: 'slot' })),
     },
     storage: {
-      getSession, setSession: (k: string, v: any) => call(() => { session.set(k, clone(v)); emit('storage:' + k); }),
+      getSession, setSession: (k: string, v: any) => refused('set ' + k) ?? call(() => { session.set(k, clone(v)); emit('storage:' + k); }),
       getSynced: (k: string) => call(() => clone(synced.get(k))), setSynced: (k: string, v: any) => call(() => void synced.set(k, clone(v))),
       getLocal: (k: string) => call(() => clone(local.get(k))), setLocal: (k: string, v: any) => call(() => void local.set(k, clone(v))),
     },
@@ -142,25 +145,30 @@ export function makeWorld(opts: { lag?: number; items: Item[]; docs: Record<stri
       addListener: (n: string, _k: any, fn: any) => { if (!listeners.has(n)) listeners.set(n, []); listeners.get(n)!.push(fn); },
       removeListener: (n: string, _k: any, fn: any) => listeners.set(n, (listeners.get(n) ?? []).filter((x) => x !== fn)),
     },
-    // As in the SDK: one run at a time, and once more when a key it read changed meanwhile.
+    // As in the SDK: one run at a time, and once more when a key it read changed meanwhile. What a run depends on is
+    // noted when the call is answered, the rest is let go of after the run, and a body that throws never runs again.
     track: (fn: (rp: any) => Promise<any>) => {
       let busy = false, again = false;
-      const keys = new Set<string>();
+      let keys = new Set<string>();
       const run = async (): Promise<void> => {
         if (busy) { again = true; return; }
         busy = true;
-        const reactive = { ...plugin, storage: { ...plugin.storage, getSession: (k: string) => {
+        const asked = new Set<string>();
+        const reactive = { ...plugin, storage: { ...plugin.storage, getSession: async (k: string) => {
+          const value = await getSession(k);
+          asked.add(k);
           if (!keys.has(k)) { keys.add(k); plugin.event.addListener('storage:' + k, undefined, run); }
-          return getSession(k);
+          return value;
         } } };
-        await fn(reactive);
+        try { await fn(reactive); } catch (e: any) { note('A TRACKER HAS THROWN: ' + e?.message); return; }
+        for (const k of [...keys]) if (!asked.has(k)) { keys.delete(k); plugin.event.removeListener('storage:' + k, undefined, run); }
         busy = false;
         if (again) { again = false; void run(); }
       };
       void run();
     },
     queue: {
-      getCurrentQueueScreenType: () => call(() => world.screen?.type),
+      getCurrentQueueScreenType: () => refused('screenType') ?? call(() => world.screen?.type),
       getNumRemainingCards: () => call(() => left()),
       inLookbackMode: () => call(() => false),
       removeCurrentCardFromQueue: () => call(() => pop()),

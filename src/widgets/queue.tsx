@@ -46,6 +46,7 @@ import { safeRemTextToString } from '../lib/pdfUtils';
 import { startIncRemEngagement, endIncRemEngagement } from '../lib/queue_session';
 import { FORK_FEATURES } from '../lib/fork_gates';
 import { useIESettingOptional } from '../lib/settings';
+import { untilAnswered } from '../lib/track'; // FORK (2026-12-28)
 import { MOBILE_QUEUE_PADDING, mobileExperiment } from '../lib/mobile_experiments'; // MOBILE-EXPERIMENT
 import { keepFocusWithRemNote } from '../lib/keep_focus_with_remnote'; // FORK (2026-10-11)
 import { remInSlot, slotOf } from '../lib/queue_swap'; // FORK (2026-12-23)
@@ -74,8 +75,11 @@ export function QueueComponent() {
   const [sourceDocName, setSourceDocName] = useState<string | undefined>();
   const [showSpark, setShowSpark] = useState(false);
 
+  // FORK (2026-12-28, lib/track.ts): what this widget cannot do without is asked again when RemNote refuses it. A hook
+  // that has thrown never runs again: the item's place stayed empty, also for what Another put there, and the
+  // queue's keys acted on nothing.
   const ctx = useRunAsync(
-    async () => plugin.widget.getWidgetContext<WidgetLocation.Flashcard>(),
+    () => untilAnswered('the queue slot', () => plugin.widget.getWidgetContext<WidgetLocation.Flashcard>()),
     []
   );
 
@@ -85,7 +89,7 @@ export function QueueComponent() {
   // `remId` stays undefined until the swap key has loaded (null = no swap), so a
   // swapped slot revisited with Previous never flashes the set-aside rem first.
   const slotSwap = useTrackerPlugin(
-    async (rp) => (await rp.storage.getSession<QueueSlotSwap | null>(queueSlotSwapKey)) ?? null,
+    (rp) => untilAnswered('the swap', async () => (await rp.storage.getSession<QueueSlotSwap | null>(queueSlotSwapKey)) ?? null),
     []
   );
   const remId = ctx && slotSwap !== undefined ? remInSlot(ctx, slotSwap) : undefined;
@@ -184,7 +188,7 @@ export function QueueComponent() {
   const remAndType = useTrackerPlugin(
     async (rp) => {
       if (!remId) return undefined;
-      const rem = await rp.rem.findOne(remId);
+      const rem = await untilAnswered('the item in the queue', () => rp.rem.findOne(remId)); // FORK (2026-12-28)
       if (!rem) {
         console.log('[QueueComponent] remAndType: rem not found for', remId);
         return null;
@@ -421,12 +425,12 @@ export function QueueComponent() {
 
   // Track if this Rem still has the incremental powerup.
   // When a user presses "Dismiss", the powerup is removed and we should proactively advance.
-  const hasIncrementalPowerup = useTrackerPlugin(async (rp) => {
+  const hasIncrementalPowerup = useTrackerPlugin((rp) => untilAnswered('the tag of the item', async () => { // FORK (2026-12-28)
     if (!remId) return true; // Default true while loading to prevent premature skips
     const rem = await rp.rem.findOne(remId);
     if (!rem) return false;
     return await rem.hasPowerup(powerupCode);
-  }, [remId]);
+  }), [remId]);
 
   // If the powerup goes missing while we're mounted, immediately advance the queue.
   useEffect(() => {

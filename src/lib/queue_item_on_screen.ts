@@ -32,6 +32,7 @@
 import { AppEvents, QueueItemType, RNPlugin } from '@remnote/plugin-sdk';
 import { currentIncRemKey, queueRowActionKey, QueueRowAction } from './consts';
 import { actionWorksOn } from './action_guard'; // (2026-12-26)
+import { trackAgain } from './track'; // (2026-12-28)
 
 /** The new item's widget has always announced itself well within this. */
 const LOADING_MAX_MS = 1500;
@@ -70,7 +71,9 @@ export function registerQueueItemTracking(plugin: RNPlugin): void {
     loadedAt = data?.cardId ? 0 : Date.now();
     itemHasChanged();
   });
-  plugin.track(async (rp) => {
+  // (2026-12-28) Again after a refused read: deaf, this tracker left `announcedAt` standing, and from the next item
+  // on every key of the queue found no item on the screen until the plugin was restarted.
+  trackAgain(plugin, 'the item on the screen', async (rp) => {
     const name = (await rp.storage.getSession<string>(currentIncRemKey)) || undefined;
     if (name) announcedAt = Date.now();
     if (name && name !== lastAnnounced) itemHasChanged();

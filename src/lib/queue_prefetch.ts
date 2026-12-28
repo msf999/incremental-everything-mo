@@ -1,4 +1,5 @@
 import { PluginRem, ReactRNPlugin, RemId, RNPlugin } from '@remnote/plugin-sdk';
+import { trackAgain } from './track'; // FORK (2026-12-28)
 import * as _ from 'remeda';
 import {
   allIncrementalRemKey,
@@ -1344,14 +1345,11 @@ export async function primeQueuePrefetch(plugin: ReactRNPlugin, subQueueId: stri
  * rather than waiting for the next rebuild.
  */
 export function registerPrefetchTrackers(plugin: ReactRNPlugin) {
-  // FORK (2026-12-26): the SDK never runs a tracker again whose body has thrown once (its `track` leaves
-  // the mark that a run is under way). After one call refused by RemNote, Another answered "Could not
-  // fetch another item" at every press until the plugin restarted, and the counter stood still.
-  const track = (what: string, body: (rp: RNPlugin) => Promise<void>) =>
-    plugin.track(async (rp) => {
-      await body(rp).catch((e) => console.error(`[prefetch] ${what} failed:`, e));
-    });
-  plugin.track(async (rp) => {
+  // FORK (2026-12-28, lib/track.ts): run again after a refused call. A tracker that throws, or that catches the
+  // refusal of the read it waits for, is never woken again: Another answered "Could not fetch another item" at
+  // every press until the plugin restarted, and the counter stood still.
+  const track = (what: string, body: (rp: RNPlugin) => Promise<void>) => trackAgain(plugin, `prefetch: ${what}`, body);
+  track('the timer', async (rp) => {
     const timerEnd = await rp.storage.getSynced<number>(noIncRemTimerKey);
     state.timerEndsAt = timerEnd && timerEnd > Date.now() ? timerEnd : null;
   });

@@ -23,6 +23,7 @@
 import { AppEvents, QueueItemType, ReactRNPlugin, RNPlugin } from '@remnote/plugin-sdk';
 import { currentIncRemKey, EXTRACT_EDITOR_FLOAT, extractEditorFloatIdKey, extractEditorTargetKey } from './consts';
 import { isQueueUrl } from './open_in_window';
+import { trackAgain } from './track'; // FORK (2026-12-28)
 
 const LOG = '[ExtractEditor]';
 
@@ -202,9 +203,10 @@ export function registerExtractEditorHost(plugin: ReactRNPlugin) {
   });
   // Another Incremental Rem on screen (queue.tsx writes its id when it renders it).
   // The same Rem again, a re-render or a hybrid card flipping views, keeps the editor.
-  plugin.track(async (rp) => {
+  // FORK (2026-12-28): both trackers here again after a refused call; deaf, they left the panel over the next item.
+  trackAgain(plugin, 'the ✎ Edit panel, another item', async (rp) => {
     const current = await rp.storage.getSession<string>(currentIncRemKey);
-    const open = await target();
+    const open = await plugin.storage.getSession<ExtractEditorTarget>(extractEditorTargetKey);
     // FORK (2026-12-26): by the queue's item, not by the Rem in the panel. An item with one ordinary source is
     // shown as that source; its name, written again after the first letters were saved, closed the panel.
     if (!open || !current || current === (open.itemId ?? open.remId)) return;
@@ -264,7 +266,7 @@ export function registerExtractEditorHost(plugin: ReactRNPlugin) {
       return;
     }
   };
-  plugin.track(async (rp) => {
+  trackAgain(plugin, 'the ✎ Edit panel, its watch', async (rp) => {
     const open = await rp.storage.getSession<ExtractEditorTarget>(extractEditorTargetKey);
     const turn = ++watching;
     if (open) void watchPanel(turn).catch((err) => console.warn(LOG, 'the watch on the panel stopped', err));

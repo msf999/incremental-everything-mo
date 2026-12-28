@@ -2,6 +2,7 @@ import { QueueItemType, ReactRNPlugin, WidgetLocation } from '@remnote/plugin-sd
 import { pluginIframeSelector, noIncRemTimerKey, incRemDisabledDeviceKey, pageRangeWidgetId, parentSelectorWidgetId, parentPickWidgetId, historyMoveWidgetId, powerupCode, priorityGraphPowerupCode, incremNotesSidebarWidgetId, enableMasteryDrillId, pluginHubWidgetId, onboardingTipsWidgetId, cardVideoPowerupCode, mcScissorsWidgetId, mcAssertionsWidgetId, menuHubWidgetId, READ_ALOUD_POPUP, AUDIO_PLAYLIST_FLOAT, EXTRACT_EDITOR_FLOAT, FIND_FIGURE_POPUP, SEND_IMAGE_POPUP, LINK_FIGURES_POPUP, FIGURE_REFERENCE_POPUP, FIGURE_VIEW_POPUP, FIGURE_SUGGEST_FLOAT, FIGURE_PIN_HOTSPOT, corpusFigureImagesPowerupCode } from '../lib/consts';
 import { getIESetting } from '../lib/settings';
 import { screenFittedHeight, screenFittedWidth } from '../lib/utils';
+import { trackAgain } from '../lib/track'; // FORK (2026-12-28)
 import { CLUSTER_EXTRA_DETAIL_WIDGET } from '../lib/cluster_extra_detail';
 import { CARD_INFO_BAR_LIGHT_WIDGET } from '../lib/card_info_bar_dock';
 
@@ -404,7 +405,7 @@ export async function registerWidgets(plugin: ReactRNPlugin, opts?: { superLight
   // nor (2026-12-26) while Incremental Rems are off on this device: the notice that says so, and turns them on
   // again, is in that frame too. That switch is kept on the device, which no tracker follows; both places that
   // flip it write 'queue-refresh-trigger' right after.
-  plugin.track(async (rp) => {
+  trackAgain(plugin, 'the narrow chip', async (rp) => {
     const countdownEnds = (await rp.storage.getSynced<number>(noIncRemTimerKey)) ?? 0;
     await rp.storage.getSynced('queue-refresh-trigger');
     const offHere = await plugin.storage.getLocal<boolean>(incRemDisabledDeviceKey).catch(() => false);

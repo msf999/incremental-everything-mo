@@ -291,7 +291,7 @@ function QueueInfoBar() {
             here, to colour the bar's left border and ring the band above. */}
         {showDistribution && <span style={{ color: 'var(--rn-clr-content-tertiary)' }}>|</span>}
         <span>
-          <strong>{info.reps}</strong> Reps, <strong>{info.totalMinutes}</strong> min
+          <strong>{info.reps}</strong> {info.reps === 1 ? 'Rep' : 'Reps'}, <strong>{info.totalMinutes}</strong> min
         </span>
       </div>
     </div>

@@ -28,6 +28,7 @@
  * base has migrated, so this module is what keeps them readable.
  */
 import { RNPlugin, useTrackerPlugin } from '@remnote/plugin-sdk';
+import { untilAnswered } from './track'; // FORK (2026-12-28)
 import {
   initialIntervalId,
   multiplierId,
@@ -640,8 +641,7 @@ export const IE_SETTINGS_SCHEMA: Record<IESettingId, SettingSpec> = {
       'Number of days until the first repetition of a new Incremental Rem, whichever scheduler ' +
       'it uses. On the Multiplier scheduler it is also the interval the following ones grow ' +
       'from: an Initial Interval of 10 with a multiplier of 1.5 gives 10, 15, 23… The ' +
-      'Saturating Curve ignores it after the first repetition. The per-type settings below ' +
-      'prevail over this one.',
+      'Saturating Curve ignores it after the first repetition.', // FORK (2026-12-28): the per-type rows are not shown here
   },
   [initialIntervalForDocumentsId]: {
     kind: 'string',
@@ -686,9 +686,8 @@ export const IE_SETTINGS_SCHEMA: Record<IESettingId, SettingSpec> = {
       'How Next calculates the following interval. Multiplier: the interval the item is on × ' +
       'its multiplier, so an interval you choose in Reschedule is carried forward. Saturating ' +
       'Curve: intervals depend only on the number of reviews, starting at the First Review ' +
-      'Interval and approaching the Max Interval. The per-type settings below prevail over this ' +
-      'one, and either can be changed for a single Incremental Rem in the Reschedule and ' +
-      'Priority & Interval popups.',
+      'Interval and approaching the Max Interval. Either can be chosen for a single Incremental ' + // FORK (2026-12-28)
+      'Rem in the Reschedule and Priority & Interval popups.',
   },
   [multiplierId]: {
     kind: 'number',
@@ -868,7 +867,7 @@ export const IE_SETTINGS_SCHEMA: Record<IESettingId, SettingSpec> = {
     title: 'Hold Back Spoiler IncRems',
     description:
       'Holds an Incremental Rem back while a flashcard it would give away is still due — ' +
-      'either a card on the Rem itself, or a cloze extracted from it with Alt+Z and filed ' +
+      'either a card on the Rem itself, or a cloze extract filed ' + // FORK (2026-12-28): Alt+Z is off here
       'directly underneath it. Reading the extract first would hand you the answer before ' +
       'you grade the card. The IncRem returns to the running once those cards are graded, ' +
       'and is released anyway once nothing else is due. Only applies to the normal queue — ' +
@@ -1683,7 +1682,7 @@ export const IE_SETTINGS_SCHEMA: Record<IESettingId, SettingSpec> = {
     title: 'Flashcard Response Time Limit',
     description:
       'Answers taking longer than this (because you walked away, say) are counted only up to this ' +
-      'limit in Practiced Queues statistics. Matches RemNote\'s own setting of the same name.',
+      'limit in the Study Dashboard. Matches RemNote\'s own setting of the same name.', // FORK (2026-12-28): Practiced Queues is off
   },
   [titleCaseAcronymsId]: {
     kind: 'string',
@@ -1973,7 +1972,9 @@ export async function resetIESetting(plugin: RNPlugin, id: IESettingId): Promise
 export function useIESettingOptional<K extends IESettingId>(
   id: K
 ): IESettings[K] | undefined {
-  return useTrackerPlugin(async (rp) => await getIESetting(rp, id), [id]);
+  // FORK (2026-12-28): asked again when RemNote refuses the read (lib/track.ts). Without its answer the queue's
+  // widget draws nothing (`isolatedMode`), and a hook that has thrown never runs again.
+  return useTrackerPlugin((rp) => untilAnswered(`setting ${id}`, () => getIESetting(rp, id)), [id]);
 }
 
 /**

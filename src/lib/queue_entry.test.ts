@@ -4,7 +4,7 @@
  * queue_swap.ts) run on the stand-in for RemNote in sdk_test_queue.ts, on its own clock.
  */
 import { due, makeWorld, pass } from './sdk_test_queue';
-import { afterEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 const outside = (n: number) => Array.from({ length: n }, (_, i) => due(`out${i}`, 1));
@@ -115,6 +115,92 @@ describe('a document’s queue', () => {
       assert.deepEqual([w.shown, w.counter()], [['f1', 'f2', 'f3'], '3 (0)']);
     });
   }
+});
+
+/** RemNote refuses the next call `what`, once. */
+const refuseOnce = (w: any, what: string) => {
+  let n = 0;
+  w.refuse = (call: string) => call === what && ++n === 1;
+};
+
+describe('after one call that RemNote refused (2026-12-28)', () => {
+  const say = console.error;
+  beforeEach(() => void (console.error = () => undefined));
+  afterEach(() => void (console.error = say));
+
+  for (const cards of [50, 0]) {
+    it(`a document’s queue ${cards ? '' : 'without flashcards '}has its items and its counter all the same`, async () => {
+      const w = await start({ items: [...outside(5), ...mine()], docs: F(200), cardsPerRem: 1 });
+      refuseOnce(w, 'allRemInFolderQueue'); // one of the calls that read its scope
+      w.open('/flashcards/F', 'F', { cards, enter: 1 });
+      for (let i = 0; i < 12; i++) {
+        await pass(5000);
+        if (cards) w.pop();
+      }
+      assert.deepEqual([w.shown, w.counter()], [cards ? ['f1', 'f2', 'f3'] : ['f1'], '3 (0)']);
+    });
+  }
+
+  it('one that keeps refusing is said, for as long as that queue is open', async () => {
+    const w = await start({ items: mine(), docs: F(200), cardsPerRem: 1 });
+    w.refuse = (call: string) => call === 'allRemInFolderQueue';
+    w.open('/flashcards/F', 'F', { enter: 1 });
+    await pass(20_000);
+    const said = () => (w.session.get(w.sessionKeys.noticesKey) ?? []).map((n: any) => n.title);
+    assert.deepEqual(said(), ['No Incremental Rems here']);
+    w.refuse = undefined;
+    w.open('/w/F', undefined as any, {}); // left, and opened again
+    await pass(3000);
+    w.open('/flashcards/F', 'F', { enter: 1 });
+    await pass(20_000);
+    assert.deepEqual([said(), w.counter()], [[], '3 (0)']);
+  });
+
+  it('the queue’s keys find the item on the screen, and the ones after it', async () => {
+    const w = await start({ items: mine(), docs: F(50), cardsPerRem: 0 });
+    w.open('/flashcards/F', 'F', { cards: 10 });
+    await untilAnItemIsUp(w);
+    refuseOnce(w, 'get ' + w.sessionKeys.currentIncRemKey); // the next item's name
+    const found: any[] = [];
+    for (let i = 0; i < 2; i++) {
+      do { w.pop(); await pass(3000); } while (!w.onScreen);
+      void require('./queue_item_on_screen').incRemOnQueueScreen(w.plugin).then((r: any) => found.push([r.remId === w.onScreen, r.settled]));
+      await pass(100);
+    }
+    assert.deepEqual(found, [[true, true], [true, true]]);
+  });
+
+  it('Another works again when it was its own request that could not be read', async () => {
+    const w = await start({ items: mine(), docs: F(50), cardsPerRem: 0 });
+    w.open('/flashcards/F', 'F');
+    await untilAnItemIsUp(w);
+    refuseOnce(w, 'get ' + w.sessionKeys.queueSwapRequestKey);
+    void w.mods.swap.requestAnotherIncRem(w.plugin, w.onScreen);
+    await pass(9000);
+    let result: any;
+    w.mods.swap.requestAnotherIncRem(w.plugin, w.onScreen).then((r: any) => (result = r));
+    await pass(9000);
+    assert.equal(result?.outcome, 'swapped');
+  });
+});
+
+describe('two queues, one right after the other (2026-12-28)', () => {
+  for (const between of [300, 700, 1400, 1700]) {
+    it(`the second one holds its own items when RemNote announces neither (${between} ms between them)`, async () => {
+      const w = await start({ items: [due('a1', 1), due('a2', 2), ...mine()], docs: { A: { ids: ['a1', 'a2'] }, ...F(50) }, cardsPerRem: 1 });
+      w.open('/flashcards/A', 'A', { enter: 0 });
+      await pass(between);
+      w.open('/flashcards/F', 'F', { enter: 0 });
+      for (let i = 0; i < 12; i++) {
+        await pass(3000);
+        w.pop();
+      }
+      assert.deepEqual([w.shown.filter((id: string) => id.startsWith('a')), w.counter()], [[], '3 (0)']);
+    });
+  }
+
+  it('a queue at an address the plugin does not know, entered by its event, is not ended again', async () =>
+    assert.deepEqual(await goThrough({ lag: 20 }, '/some_new_queue/F', { enterAt: 5 }), right));
 });
 
 describe('a queue that has been left', () => {

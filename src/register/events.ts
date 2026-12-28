@@ -10,6 +10,8 @@ import { deferDuringLearnNew, noteCoolingRating, registerQueueCoolingListeners }
 import { registerRecognitionFirst } from '../lib/recognition_first';
 import * as _ from 'remeda';
 import { FORK_FEATURES } from '../lib/fork_gates';
+import { dismissNotices, showNoticeSurely } from '../lib/notice'; // FORK (2026-12-28)
+import { untilAnswered } from '../lib/track'; // FORK (2026-12-28)
 import {
   allIncrementalRemKey,
   allIncrementalRemSlimKey,
@@ -563,7 +565,11 @@ let queueVisit = 0;
 // FORK (2026-12-26): when the last entry began (0: none yet), and the way to run one for a queue that
 // RemNote did not say was entered (both registerQueueEnterListener).
 let queueEnteredAt = 0;
+/** (2026-12-28) … and which queue that was for: a document's id, '' for one without a document, null: none yet. */
+let queueEntered: string | null = null;
 let enterOpenQueue: ((subQueueId: string | undefined) => Promise<void>) | undefined;
+/** (2026-12-28) The notice that a queue could not be entered; one at a time. */
+const ENTRY_NOTICE = 'queue-entry';
 /** How long after the address changed to a queue its QueueEnter is waited for (seen live: 12 to 200 ms). */
 const ENTER_EVENT_WAIT_MS = 1500;
 /** An entry this shortly before the change of address counts as this queue's own. */
@@ -616,7 +622,10 @@ export function registerURLChangeListener(
     // it here. A QueueEnter that comes later still is simply the next visit.
     if (thisQueue !== null && thisQueue !== lastQueue && !enteredSince) {
       setTimeout(() => {
-        if (queueVisit !== visitBefore || queueEnteredAt > changedAt - ENTER_EVENT_EARLY_MS) return;
+        // (2026-12-28) Only for the queue that is still open; and an entry just before counts when it was for this one. Of
+        // two queues opened within two seconds, neither announced, the second was served and counted as the first.
+        if (lastQueue !== thisQueue || queueVisit !== visitBefore) return;
+        if (queueEntered === thisQueue && queueEnteredAt > changedAt - ENTER_EVENT_EARLY_MS) return;
         console.log('[QueueEnter] no event for the queue the address shows; entering it.');
         void enterOpenQueue?.(openQueue.subQueueId);
       }, ENTER_EVENT_WAIT_MS);
@@ -1169,10 +1178,41 @@ export function registerQueueEnterListener(
   // Rems were loaded ('early'), or a complete one.
   let heardEntry = 'none' as 'none' | 'early' | 'complete';
 
+  let entrySaid = false; // FORK (2026-12-28): that the entry into a queue failed for good
+  /**
+   * FORK (2026-12-28, reproduced live): the entry, begun anew when RemNote refuses one of its calls (reading a big
+   * folder's scope takes thousands). Without it that queue had no Incremental Rem for the whole visit, no "+ N", and
+   * nothing said so. What it has handed out by then is carried over (`carryServed`).
+   */
+  const enterWhole = async (data: { subQueueId?: string }, visit: number, restoreShown?: RemId[]) => {
+    const goOn = () => visit === queueVisit;
+    // What was said of the queue before is not true of this one.
+    if (entrySaid) void dismissNotices(plugin, ENTRY_NOTICE).then(() => (entrySaid = false), () => undefined);
+    await untilAnswered(
+      'the entry into a queue',
+      async () => {
+        if (goOn()) await runQueueEnter(data, visit, restoreShown);
+      },
+      { tries: 5 }
+    ).catch(async (error) => {
+      if (goOn()) {
+        entrySaid = true;
+        await showNoticeSurely(plugin, {
+          id: ENTRY_NOTICE,
+          title: 'No Incremental Rems here',
+          message: 'RemNote did not answer when this queue was opened. Close it and open it again to get its Incremental Rems.',
+          tone: 'error',
+        });
+      }
+      throw error;
+    });
+  };
+
   // FORK (2026-12-26): by name, for a queue whose event does not come (registerURLChangeListener).
   const onQueueEnter = async (data: { subQueueId?: string }) => {
     const visit = ++queueVisit; // FORK (2026-12-25)
     queueEnteredAt = Date.now(); // FORK (2026-12-26)
+    queueEntered = data.subQueueId ?? ''; // FORK (2026-12-28)
     if (heardEntry === 'none') heardEntry = 'early'; // from here on the stored lists are this visit's
     // FORK (2026-10-11, reproduced live): a 🔄 swap never outlives its queue session.
     // resetQueueSession clears both keys on QueueExit, but leaving the queue by navigation
@@ -1181,16 +1221,18 @@ export function registerQueueEnterListener(
     // its place for the whole session (Deviation 16). Here, not in runQueueEnter: the
     // activation bootstrap below also runs that, while the queue is open, and clearing the
     // swap there put the set-aside item back on screen after a plugin restart.
-    await plugin.storage.setSession(queueSlotSwapKey, null);
-    await plugin.storage.setSession(queueSwapRequestKey, null);
-    await plugin.storage.setSession(queueHeldCandidateKey, null); // FORK (2026-10-11): the previous session's
-    await plugin.storage.setSession(queueReviewedInSessionKey, []); // FORK (2026-11-14): the counter's reviewed list
+    // FORK (2026-12-28): a refused one of these is no reason to have no entry.
+    const clear = (key: string, empty: unknown) => plugin.storage.setSession(key, empty).catch((e) => console.warn('[QueueEnter]', key, e));
+    await clear(queueSlotSwapKey, null);
+    await clear(queueSwapRequestKey, null);
+    await clear(queueHeldCandidateKey, null); // FORK (2026-10-11): the previous session's
+    await clear(queueReviewedInSessionKey, []); // FORK (2026-11-14): the counter's reviewed list
     // FORK (2026-11-15): … and no item has been "just reviewed" in a session that is only starting —
     // the queue widget's repeat check (widgets/queue.tsx) goes by this mark alone.
-    await plugin.storage.setSession(queueLeftAfterReviewKey, null);
-    const listLoaded = await plugin.storage.getSession<boolean>('inc_rem_cache_fully_loaded');
+    await clear(queueLeftAfterReviewKey, null);
+    const listLoaded = await plugin.storage.getSession<boolean>('inc_rem_cache_fully_loaded').catch(() => false);
     heardEntry = listLoaded ? 'complete' : 'early'; // FORK (2026-12-23)
-    await runQueueEnter(data, visit);
+    await enterWhole(data, visit);
     if (visit !== queueVisit) return; // FORK (2026-12-26): left or entered anew; the rest is the next entry's
     // FORK (2026-12-23, R-061): after the entry, which works on the cache as it is; the prefetch
     // recounts by itself when the cache changes (lib/queue_prefetch.ts), and the counter with it.
@@ -1257,6 +1299,7 @@ export function registerQueueEnterListener(
       if (!openQueue.inQueue || heardEntry === 'complete') return;
       const visit = ++queueVisit; // FORK (2026-12-25)
       queueEnteredAt = Date.now(); // FORK (2026-12-26)
+      queueEntered = openQueue.subQueueId ?? ''; // FORK (2026-12-28)
       const loaded = await plugin.storage.getSession<boolean>('inc_rem_cache_fully_loaded');
       if (!loaded) {
         console.warn(
@@ -1298,7 +1341,7 @@ export function registerQueueEnterListener(
       // Incremental Rems from outside the document were served in it, and a document with no
       // flashcards stayed on RemNote's finished screen (the empty-queue rescue waits for a
       // prefetch primed for ITS queue).
-      await runQueueEnter({ subQueueId: openQueue.subQueueId }, visit, shown);
+      await enterWhole({ subQueueId: openQueue.subQueueId }, visit, shown);
       // FORK (2026-12-25, reproduced live): the queue was left meanwhile, or opened again. What the
       // old visit had shown was marked in the new one here, which then never served it.
       if (visit !== queueVisit) return;
@@ -1654,7 +1697,7 @@ export function registerGlobalRemChangedListener(
       // queue open the listener ends here, before any call to RemNote.
       if (superLight) {
         if (superLightQueueOpen) return;
-      } else {
+      } else if (FORK_FEATURES.debugTools) { // FORK (2026-12-28): its one reader, the debug window, is off
         recordRemChangeEvent(plugin, data.remId);
       }
 
@@ -1810,9 +1853,12 @@ export function registerGlobalRemChangedListener(
         const pendingHistory = pendingHistoryMap.get(data.remId);
         const hadHistoryPreCaptured = pendingHistory && pendingHistory.length > 0;
 
-        if (!hasIncremental && !hasDismissed && hadHistoryPreCaptured) {
+        if (!hasIncremental && hadHistoryPreCaptured) {
           // Powerup was manually removed! Transfer to dismissed
-          await transferToDismissed(plugin, rem, pendingHistory!);
+          // FORK (2026-12-28, reproduced live): also from a Rem that has the Dismissed tag as well. Upstream left that
+          // alone, and the reviews made since went with the tag. Merged there, unless the plugin itself dismissed it.
+          if (hasDismissed) await keepHistoryOfUntagged(plugin, rem, pendingHistory!);
+          else await transferToDismissed(plugin, rem, pendingHistory!);
         }
 
         // FORK (2026-12-23, R-068, reproduced live): and it leaves the cache now, with or without a

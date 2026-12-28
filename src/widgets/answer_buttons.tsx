@@ -132,6 +132,8 @@ import {
   QueueSlotSwap,
   queueRowActionKey, // FORK (2026-12-23, R-029)
   QueueRowAction,
+  queueDismissalKey, // FORK (2026-12-28)
+  QueueDismissal,
   remnoteEnvironmentId, // FORK (2026-11-21): Open's new tab
   rotationWeekendId, // FORK (2026-11-21): which days a Rotation's weekend is
 } from '../lib/consts';
@@ -164,9 +166,10 @@ import { addToIncrementalHistory } from '../lib/history_utils';
 import { handleReviewInEditorRem } from '../lib/review_actions';
 
 import { handleCardPriorityInheritance } from '../lib/card_priority/card_priority_inheritance';
-import { useIESetting } from '../lib/settings';
+import { IE_DOCS_BASE_URL, useIESetting } from '../lib/settings';
 import { handFocusBackToRemNote } from '../lib/keep_focus_with_remnote'; // FORK (2026-10-11)
 import { sayNotSaved } from '../lib/notice'; // FORK (2026-12-26)
+import { untilAnswered } from '../lib/track'; // FORK (2026-12-28)
 
 // FORK (2026-11-15, review): see lib/phone.ts — off the phone this frame keeps the borders it had.
 keepBorderVariableUndefinedOffPhone();
@@ -311,7 +314,9 @@ export function AnswerButtons() {
     []
   );
 
-  const baseData = useTrackerPlugin(async (rp) => {
+  // FORK (2026-12-28, lib/track.ts): asked again when RemNote refuses a call. The row said "Loading..." for this item
+  // and for the next one Another put here, and on a phone there was no way on but to leave the queue.
+  const baseData = useTrackerPlugin((rp) => untilAnswered('the item of the answer row', async () => {
     const ctx = await rp.widget.getWidgetContext<WidgetLocation.FlashcardAnswerButtons>();
     if (!ctx?.remId) return null;
 
@@ -330,7 +335,7 @@ export function AnswerButtons() {
       rem,
       incRemInfo,
     };
-  }, []);
+  }), []);
 
   const sessionCacheData = useTrackerPlugin(async (rp) => {
     if (useLightMode || !baseData?.rem) {
@@ -438,21 +443,25 @@ export function AnswerButtons() {
     return url;
   }, [baseData?.rem?._id, remType]);
 
-  const externalUrls = useTrackerPlugin(async (rp) => {
-    if (!baseData?.rem) return [];
+  // FORK (2026-12-28): both answers say whose they are. A tracker keeps its old answer until the new one is here, and
+  // Open pressed right after Another opened the link of the item just set aside.
+  const externalUrlsOf = useTrackerPlugin(async (rp) => {
+    if (!baseData?.rem) return null;
     try {
-      return await extractExternalHttpUrlsFromRem(rp, baseData.rem);
+      return { remId: baseData.rem._id, urls: await extractExternalHttpUrlsFromRem(rp, baseData.rem) };
     } catch (e) {
       console.error('[externalUrls] error:', e);
-      return [];
+      return null;
     }
   }, [baseData?.rem]);
+  const externalUrls = externalUrlsOf && externalUrlsOf.remId === baseData?.rem?._id ? externalUrlsOf.urls : [];
 
   /** Plain-text title ends with "(OpenLink)" (case-sensitive) — with extracted URLs, Open Editor skips the Rem document tab. */
-  const remTitleEndsWithOpenLinkTagState = useTrackerPlugin(async (rp) => {
-    if (!baseData?.rem) return false;
-    return remTitleEndsWithOpenLinkTag(rp, baseData.rem);
+  const openLinkTagOf = useTrackerPlugin(async (rp) => {
+    if (!baseData?.rem) return null;
+    return { remId: baseData.rem._id, ends: await remTitleEndsWithOpenLinkTag(rp, baseData.rem) };
   }, [baseData?.rem]);
+  const remTitleEndsWithOpenLinkTagState = !!openLinkTagOf && openLinkTagOf.remId === baseData?.rem?._id && openLinkTagOf.ends;
 
   // Fetch the most recent bookmark highlightId for this IncRem (pdf or html doc reps).
   // Skipped for highlight reps — those auto-scroll to the highlight itself, no
@@ -874,6 +883,13 @@ export function AnswerButtons() {
   const newTabTitle = shouldSkipRemDocumentForOpenEditor
     ? 'Open in a new tab (Ctrl+Shift+G): open the external link(s) in new tab(s), record the review and move on'
     : 'Open in a new tab (Ctrl+Shift+G): record the review, open this Rem in a new browser tab, and move on here';
+  // FORK (2026-12-28): the same two on the already-reviewed row, where nothing is recorded.
+  const reviewedOpenTitle = shouldSkipRemDocumentForOpenEditor
+    ? 'Open: open the link(s) in new tab(s) and move on — no review, same schedule'
+    : 'Open: open this Rem in the editor without re-reviewing it — its schedule stays as it is';
+  const reviewedNewTabTitle = shouldSkipRemDocumentForOpenEditor
+    ? 'Open in a new tab (Ctrl+Shift+G): open the link(s) in new tab(s) and move on — no review, same schedule'
+    : 'Open in a new tab (Ctrl+Shift+G): open this Rem in a new browser tab and move on — no review, same schedule';
 
   const dividerStyle: React.CSSProperties = {
     width: '1px',
@@ -959,7 +975,7 @@ export function AnswerButtons() {
               disabled={isBusy}
               style={{ ...openColour, ...PHONE_ICON_BUTTON }} // FORK (2026-11-14)
               onClick={() => runExclusive(openEditorWithoutReview)}
-              title="Open: open this Rem in the editor without re-reviewing it — its schedule stays as it is"
+              title={reviewedOpenTitle}
             >
               {face('Open', <OpenIcon size={ICON_SIZE} />)}
             </Button>
@@ -971,10 +987,10 @@ export function AnswerButtons() {
               disabled={isBusy}
               style={{ ...openColour, ...DESKTOP_BUTTON }}
               onClick={() => runExclusive(openEditorWithoutReview)}
-              title="Open: open this Rem in the editor without re-reviewing it — its schedule stays as it is"
+              title={reviewedOpenTitle}
               onChevronClick={() => runExclusive(openInNewTabWithoutReview)}
               chevronContent={<NewTabIcon size={15} />}
-              chevronTitle="Open in a new tab (Ctrl+Shift+G): open this Rem in a new browser tab and move on — no review, same schedule"
+              chevronTitle={reviewedNewTabTitle}
               chevronDisabled={isBusy}
             >
               {face('Open', <OpenIcon size={ICON_SIZE} />)}
@@ -1156,11 +1172,14 @@ export function AnswerButtons() {
             // Save updated history to dismissed powerup BEFORE removing incremental
             await transferToDismissed(plugin, rem, updatedHistory);
 
+            // FORK (2026-12-28): from here on the history is kept, and a list that cannot be written is no reason to say
+            // "not saved": pressed again as told, the sitting stood in the history twice.
+            const listNotWritten = (error: unknown) => console.warn('[Dismiss] a list could not be written', rem._id, error);
             // Reflect the dismissal in the Incremental History widget
-            await addToIncrementalHistory(plugin, rem._id, { dismissed: true });
+            await addToIncrementalHistory(plugin, rem._id, { dismissed: true }).catch(listNotWritten);
 
             // Remove from session cache
-            await removeIncrementalRemCache(plugin, rem._id);
+            await removeIncrementalRemCache(plugin, rem._id).catch(listNotWritten);
 
             // Like "Next", leaving the rem should restore the queue dashboard.
             // Set the flag BEFORE the destructive call below (the persistent
@@ -1173,10 +1192,12 @@ export function AnswerButtons() {
             // By initiating both calls at once, both IPC messages reach RemNote
             // before either can trigger sandbox destruction.
             console.log('[Dismiss] Firing removePowerup + removeCurrentCardFromQueue simultaneously for rem:', rem._id);
-            await Promise.allSettled([
-              rem.removePowerup(powerupCode),
-              plugin.queue.removeCurrentCardFromQueue(true),
-            ]);
+            // FORK (2026-12-28, reproduced live): `allSettled` swallowed a refusal. The queue moved on as if the item had
+            // been dismissed, and it was left with both tags, still due and missing from the plugin's list. This frame goes
+            // with the item, before it could do or say anything about that: the hidden frame looks after it (tracker.ts).
+            const name = (rem.text ?? []).map((part: any) => (typeof part === 'string' ? part : part?.text ?? '')).join('').trim().slice(0, 60);
+            await plugin.storage.setSession(queueDismissalKey, { remId: rem._id, name, at: Date.now() } as QueueDismissal).catch(listNotWritten);
+            await Promise.allSettled([rem.removePowerup(powerupCode), plugin.queue.removeCurrentCardFromQueue(true)]);
             console.log('[Dismiss] Both operations settled');
           })}
           title="Dismiss (Opt+X twice): finish this item for good"
@@ -1227,8 +1248,11 @@ export function AnswerButtons() {
       {!isProcessed && offsetRowOpen && (() => {
         const offsetDays = offsetToDays(offsetValue, offsetUnit);
         const landing = dayjs().startOf('day').add(offsetDays, 'day');
-        const unitWord = offsetValue === 1 ? offsetUnit.slice(0, -1) : offsetUnit;
-        const amount = `${offsetValue} ${unitWord}`;
+        // FORK (2026-12-28): what will be saved, also while the field is empty or holds a minus: it said "Next in 0 days"
+        // and saved tomorrow.
+        const shownValue = Math.max(1, offsetValue || 1);
+        const unitWord = shownValue === 1 ? offsetUnit.slice(0, -1) : offsetUnit;
+        const amount = `${shownValue} ${unitWord}`;
         type OffsetAction = 'next' | 'editor' | 'skip';
         const runWith = (action: OffsetAction) => runExclusive(async () => {
           setOffsetRowOpen(false);
@@ -1356,7 +1380,7 @@ export function AnswerButtons() {
                     width: 52,
                     height: 28,
                     textAlign: 'center',
-                    fontSize: 13,
+                    fontSize: isPhone ? 16 : 13, // FORK (2026-12-28): under 16 px an iPhone zooms the page in
                     fontWeight: 600,
                     borderRadius: 8,
                     border: '1px solid var(--rn-clr-border-primary)',
@@ -1408,7 +1432,7 @@ export function AnswerButtons() {
 
               {/* Landing date preview */}
               <span style={{ fontSize: '12px', color: 'var(--rn-clr-content-tertiary)', whiteSpace: 'nowrap' }}>
-                → {landing.format('ddd, MMM D')}{offsetDays !== offsetValue || offsetUnit !== 'days' ? ` (${offsetDays}d)` : ''}
+                → {landing.format(landing.isSame(dayjs(), 'year') ? 'ddd, MMM D' : 'ddd, MMM D, YYYY')}{offsetDays !== shownValue || offsetUnit !== 'days' ? ` (${offsetDays}d)` : ''}
               </span>
             </div>
 
@@ -1508,7 +1532,7 @@ export function AnswerButtons() {
               // A phone shows no words to turn green, so the open or filled note marks its border.
               ...(isPhone && (noteOpen || noteText) ? { border: '1px solid var(--rn-clr-green, #16a34a)' } : {}),
             }}
-            title="Review note: attach an observation to this repetition's history entry (saved when you press Next / Reschedule / Dismiss)"
+            title="Review note: an observation for this repetition's history entry (saved with Next, Open or Dismiss, not with Skip)"
           >
             {optionFace(<NoteIcon size={OPTION_ICON_SIZE} />, 'Review Note')}
           </Button>
@@ -1591,7 +1615,7 @@ export function AnswerButtons() {
           )}
 
           <Button
-            onClick={() => window.open('https://github.com/bjsi/incremental-everything/wiki/Reviewing-Items-in-the-Queue', '_blank')}
+            onClick={() => window.open(`${IE_DOCS_BASE_URL}Reviewing-Items-in-the-Queue/`, '_blank')} // FORK (2026-12-28): upstream's new site
             style={isPhone ? PHONE_ICON_BUTTON : undefined}
             title={isPhone ? 'Help' : undefined}
           >
@@ -1610,7 +1634,7 @@ export function AnswerButtons() {
             autoFocus={noteFocusOnOpen}
             value={noteText}
             maxLength={MAX_NOTE_LENGTH}
-            placeholder="Observation for this repetition (saved with Next / Reschedule / Dismiss)…"
+            placeholder="Observation for this repetition (saved with Next, Open or Dismiss)…"
             onChange={(e) => {
               setNoteText(e.target.value);
               setPendingReviewNote(plugin, rem._id, e.target.value).catch(console.error);
@@ -1625,7 +1649,8 @@ export function AnswerButtons() {
             }}
             style={{
               flex: 1,
-              fontSize: '12px',
+              minWidth: 0,
+              fontSize: isPhone ? '16px' : '12px', // FORK (2026-12-28): under 16 px an iPhone zooms the page in
               padding: '6px 10px',
               borderRadius: '8px',
               border: '1px solid var(--rn-clr-border-primary)',
@@ -1750,7 +1775,7 @@ export function AnswerButtons() {
             {/* Repetition History Stats and Icon */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <span>
-                <strong>{historyStats.reps}</strong> Reps, <strong>{historyStats.totalMinutes}</strong> min
+                <strong>{historyStats.reps}</strong> {historyStats.reps === 1 ? 'Rep' : 'Reps'}, <strong>{historyStats.totalMinutes}</strong> min
               </span>
               <span
                 role="button"

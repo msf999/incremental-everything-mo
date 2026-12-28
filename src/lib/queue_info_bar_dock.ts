@@ -1,6 +1,7 @@
 import { RNPlugin, ReactRNPlugin } from '@remnote/plugin-sdk';
 import { buildCardInfoBarDockCss } from './card_info_bar_dock';
 import { queueInfoBarDockCssId, queueInfoBarHeightKey } from './consts';
+import { trackAgain } from './track';
 
 /* FORK (Deviation 14, 2026-10-10): docks the fork's queue_info_bar above the answer
    buttons in RemNote's Beautiful queue variant, exactly as upstream docks its
@@ -33,7 +34,7 @@ export async function reportQueueInfoBarHeight(plugin: RNPlugin, height: number)
 /** Index-widget side: registers the dock CSS at activation and again whenever the
  *  bar reports a new height (the widget cannot call registerCSS from its iframe). */
 export function installQueueInfoBarDock(plugin: ReactRNPlugin) {
-  plugin.track(async (rp) => {
+  trackAgain(plugin, 'the height of the info bar', async (rp) => {
     const barHeight = await rp.storage.getSession<number>(queueInfoBarHeightKey);
     await registerQueueInfoBarDockCss(plugin, barHeight);
   });

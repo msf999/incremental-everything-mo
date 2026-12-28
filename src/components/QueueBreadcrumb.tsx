@@ -153,7 +153,7 @@ function Chevron() {
   );
 }
 
-function IconView({ icon, size }: { icon: RemIcon; size: number }) {
+function IconView({ icon, size, onFail }: { icon: RemIcon; size: number; onFail: () => void }) {
   if (icon.kind === 'document') {
     return (
       <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden style={{ flexShrink: 0, display: 'block' }}>
@@ -171,9 +171,7 @@ function IconView({ icon, size }: { icon: RemIcon; size: number }) {
         draggable={false}
         style={{ flexShrink: 0, display: 'block' }}
         // Offline, or a picture RemNote has since renamed: no icon rather than a broken one.
-        onError={(e) => {
-          e.currentTarget.style.display = 'none';
-        }}
+        onError={onFail}
       />
     );
   }
@@ -237,6 +235,13 @@ export function QueueBreadcrumb({ rem, plugin, style }: QueueBreadcrumbProps) {
 
   const current = loaded?.remId === rem._id ? loaded : null;
 
+  // (2026-12-28) A picture that did not load counts as none. Folded to it, a crumb showed nothing at all between its chevrons.
+  const [failedPictures, setFailedPictures] = useState<ReadonlySet<string>>(new Set());
+  const iconOf = (facts: Parameters<typeof iconForRem>[0]): RemIcon | undefined => {
+    const icon = iconForRem(facts, dark);
+    return !icon || (icon.kind === 'image' && failedPictures.has(icon.src)) ? undefined : icon;
+  };
+
   // Fold crumbs to their icon until the names fit (see the header); refold on resize. The
   // line's own width comes from the row around it, not from the crumbs, so folding cannot
   // feed back into the measurement.
@@ -249,7 +254,7 @@ export function QueueBreadcrumb({ rem, plugin, style }: QueueBreadcrumbProps) {
         const label = labelRefs.current.get(c.id);
         if (label && label.style.display !== 'none') nameWidths.current.set(c.id, label.scrollWidth);
       }
-      const hasIcon = crumbs.map((c) => !!iconForRem(c.facts, dark));
+      const hasIcon = crumbs.map((c) => !!iconOf(c.facts));
       const nameWidth = crumbs.map((c) => Math.min(nameWidths.current.get(c.id) ?? 0, MAX_CRUMB_PX));
       let total =
         (current.truncated ? CHEVRON_PX * 2 : 0) +
@@ -271,7 +276,7 @@ export function QueueBreadcrumb({ rem, plugin, style }: QueueBreadcrumbProps) {
     const observer = new ResizeObserver(fit);
     observer.observe(line);
     return () => observer.disconnect();
-  }, [current, dark]);
+  }, [current, dark, failedPictures]);
 
   // A line too long even folded starts at its end — the item's parent.
   useLayoutEffect(() => {
@@ -313,7 +318,7 @@ export function QueueBreadcrumb({ rem, plugin, style }: QueueBreadcrumbProps) {
         </>
       )}
       {current.crumbs.map((crumb, i) => {
-        const icon = iconForRem(crumb.facts, dark);
+        const icon = iconOf(crumb.facts);
         const isFolded = folded.has(crumb.id) && !!icon;
         // What is left after folding shortens in the same order: the middle crumbs, then the
         // top one, the item's parent last — which keeps a few letters whatever happens.
@@ -338,7 +343,13 @@ export function QueueBreadcrumb({ rem, plugin, style }: QueueBreadcrumbProps) {
                 boxSizing: 'border-box',
               }}
             >
-              {icon && <IconView icon={icon} size={ICON_PX} />}
+              {icon && (
+                <IconView
+                  icon={icon}
+                  size={ICON_PX}
+                  onFail={() => icon.kind === 'image' && setFailedPictures((prev) => new Set(prev).add(icon.src))}
+                />
+              )}
               <span
                 ref={(el) => {
                   labelRefs.current.set(crumb.id, el);
