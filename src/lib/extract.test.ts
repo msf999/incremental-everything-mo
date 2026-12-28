@@ -1,29 +1,53 @@
-/** FORK-ONLY (2026-12-26): Opt+X on words, with the line changed while the extract is being made (extract.ts). */
+/** FORK-ONLY (2026-12-26): Opt+X on words, with the line changed while the extract is being made, words that stand twice in it, and calls that RemNote refuses (extract.ts). */
 import { ns, quiet } from './sdk_test_fakes';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 const sdk = require('@remnote/plugin-sdk');
 const { createExtract } = require('./extract') as typeof import('./extract');
+import { allIncrementalRemKey, noticesKey, powerupCode } from './consts';
 quiet();
+sdk.RICH_TEXT_FORMATTING = { HIGHLIGHT: 'h' };
 
 const plain = (t: any[]) => (t ?? []).map((x) => (typeof x === 'string' ? x : x.i === 'm' ? x.text : '')).join('');
 
+/** A line as it is seen: marked words in brackets, a pin as a star. */
+const seen = (t?: any[]) =>
+  (t ?? []).map((x) => (typeof x === 'string' ? x : x.i === 'm' ? (x.h ? `[${x.text}]` : x.text) : x.pin ? '*' : `<${x.i}>`)).join('');
+interface Case {
+  line?: any[];
+  back?: any[];
+  words?: any[];
+  /** As RemNote counts it: 2 for what is no text, and 2 between the front and the back. */
+  start?: number;
+  /** The Rem itself is selected instead, and is incremental already. */
+  whole?: boolean;
+  /** RemNote refuses a write: of a session key, or 'setText new', 'setParent new', 'setText line'. */
+  refuse?: string;
+}
+
 /** Extracts "beta" from "alpha beta gamma"; at the `at`-th call to RemNote the user changes the line to `typed`. */
-async function run(at: number, typed = 'alpha beta gamma delta', dailyDoc = true) {
-  const text = new Map<string, any[]>([['line', ['alpha beta gamma']]]);
-  const tags = new Map<string, Set<string>>();
+async function run(at: number, typed = 'alpha beta gamma delta', dailyDoc = true, o: Case = {}) {
+  const text = new Map<string, any[]>([['line', o.line ?? ['alpha beta gamma']]]);
+  let back = o.back;
+  const tags = new Map<string, Set<string>>(o.whole ? [['line', new Set([powerupCode])]] : []);
+  const session = new Map<string, any>();
   let calls = 0;
+  const refused = (what: string) => {
+    if (what === o.refuse) throw new Error('Plugin Error: refused');
+  };
   const tick = () => {
     if (++calls === at) text.set('line', [typed]);
   };
   const rem = (id: string): any => ({
     _id: id, parent: id === 'line' ? null : 'line', text: text.get(id), // as the SDK: a copy, as of now
+    backText: id === 'line' ? back : undefined,
+    setBackText: async (t: any[]) => void (back = t),
     hasPowerup: async (c: string) => (tick(), !!tags.get(id)?.has(c)),
     addPowerup: async (c: string) => (tick(), void tags.set(id, (tags.get(id) ?? new Set()).add(c))),
     removePowerup: async (c: string) => void tags.get(id)?.delete(c),
     remove: async () => void text.delete(id),
-    setText: async (t: any[]) => (text.set(id, t), tick()),
-    setParent: async () => tick(),
+    setText: async (t: any[]) => (refused(`setText ${id}`), text.set(id, t), tick()),
+    setParent: async () => (refused(`setParent ${id}`), tick()),
     getPowerupProperty: async () => '', getPowerupPropertyAsRichText: async () => [],
     setPowerupProperty: async () => tick(),
     getSources: async () => [], getTagRems: async () => [], getChildrenRem: async () => [],
@@ -31,20 +55,28 @@ async function run(at: number, typed = 'alpha beta gamma delta', dailyDoc = true
   const plugin: any = ns({
     rem: ns({
       findOne: async (id: string) => (text.has(id) ? rem(id) : undefined),
+      findMany: async (ids: string[]) => ids.map(rem),
       createRem: async () => (text.set('new', []), rem('new')),
     }),
     richText: ns({ toString: async (t: any[]) => plain(t), rem: () => ({ value: async () => ['d'] }) }),
     date: ns({ getDailyDoc: async () => (dailyDoc ? { _id: 'd' } : undefined) }),
     window: ns({ getURL: async () => '/w/doc' }),
     kb: ns({ getCurrentKnowledgeBaseData: async () => ({ _id: 'kb' }) }),
-    storage: ns(), settings: ns(), app: ns(), powerup: ns(),
+    storage: ns({ getSession: async (k: string) => session.get(k), setSession: async (k: string, v: any) => (refused(k), void session.set(k, v)) }),
+    settings: ns(), app: ns(), powerup: ns(),
   });
-  const made = await createExtract(plugin, {
-    selection: { type: sdk.SelectionType.Text, remId: 'line', richText: ['beta'], range: { start: 6, end: 10 }, isReverse: false } as any,
-  });
+  const words = o.words ?? ['beta'];
+  const start = o.start ?? 6;
+  const selection: any = o.whole
+    ? { type: sdk.SelectionType.Rem, remIds: ['line'] }
+    : { type: sdk.SelectionType.Text, remId: 'line', richText: words, range: { start, end: start + plain(words).length }, isReverse: false };
+  const made = await createExtract(plugin, { selection }).catch(() => undefined);
   const line = text.get('line')!;
+  last = { front: seen(line), back: seen(back), said: (session.get(noticesKey) ?? []).map((n: any) => n.message), standsDown: !!session.get('plugin_operation_active') };
   return { line: plain(line), pinned: line.some((x: any) => x?.i === 'q'), extract: text.has('new'), made: !!made, calls };
 }
+/** More of what the last run left. */
+let last: { front: string; back: string; said: string[]; standsDown: boolean };
 
 describe('an extract', () => {
   it('leaves the line its words and marks them', async () => {
@@ -68,5 +100,42 @@ describe('an extract', () => {
   it('that cannot be made incremental is taken away again, and the line is left alone', async () => {
     const { calls, ...end } = await run(-1, '', false);
     assert.deepEqual(end, { line: 'alpha beta gamma', pinned: false, extract: false, made: false });
+  });
+
+  // 2026-12-28, the second review.
+  for (const [what, o, front, back] of [
+    ['the second of two', { line: ['the gap and the gap'], words: ['gap'], start: 16 }, 'the gap and the [gap]*', ''],
+    ['the first of two', { line: ['the gap and the gap'], words: ['gap'], start: 4 }, 'the [gap]* and the gap', ''],
+    ['the second, after a pin', { line: ['gap ', { i: 'q', _id: 'x', pin: true }, ' gap'], words: ['gap'], start: 7 }, 'gap * [gap]*', ''],
+    ['the back, where the front has them too', { line: ['gap width'], back: ['the gap'], words: ['gap'], start: 15 }, 'gap width', 'the [gap]*'],
+    ['the front, where the back has them too', { line: ['gap width'], back: ['the gap'], words: ['gap'], start: 0 }, '[gap]* width', 'the gap'],
+  ] as [string, Case, string, string][]) {
+    it(`marks the words that were selected: ${what}`, async () => {
+      await run(-1, '', true, o);
+      assert.deepEqual([last.front, last.back], [front, back]);
+    });
+  }
+
+  it('is kept when only the plugin’s own list could not be written', async () => {
+    const { calls, ...end } = await run(-1, '', true, { refuse: allIncrementalRemKey });
+    assert.deepEqual([end, last.said], [{ line: 'alpha beta gamma', pinned: true, extract: true, made: true }, []]);
+  });
+
+  for (const refuse of ['setText new', 'setParent new']) {
+    it(`that RemNote refuses while it is made (${refuse}) is taken away again, and that is said`, async () => {
+      const { calls, ...end } = await run(-1, '', true, { refuse });
+      assert.deepEqual(end, { line: 'alpha beta gamma', pinned: false, extract: false, made: false });
+      assert.deepEqual(last.said, ['The extract could not be made. Please try again.']);
+    });
+  }
+
+  it('whose words could not be marked is kept, and that is said', async () => {
+    const { calls, ...end } = await run(-1, '', true, { refuse: 'setText line' });
+    assert.deepEqual([end.extract, end.made, end.pinned, last.said.length], [true, true, false, 1]);
+  });
+
+  it('of a Rem that is incremental already leaves the change listener on', async () => {
+    await run(-1, '', true, { whole: true });
+    assert.equal(last.standsDown, false);
   });
 });

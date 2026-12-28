@@ -225,6 +225,10 @@ export const createRemUnderParent = async (
     await initIncrementalRem(plugin, reloadedRem || newRem, {
       skipInitialCascade: showPriorityPopup,
       deferCacheUpdate: deferTail,
+    }).catch(async (error) => {
+      // FORK (2026-12-28): it has been said. The next try makes a new Rem, so the half-made one goes, as in lib/extract.ts.
+      await newRem.remove().catch(() => undefined);
+      throw error;
     });
 
     if (deferTail) {

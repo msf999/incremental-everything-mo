@@ -13,6 +13,7 @@ const listeners: Record<string, ((d?: unknown) => void)[]> = {};
 const floats = new Map<string, string>();
 let opened = 0;
 let refuses = false;
+let slow = 0;
 let noStyles = true; // the first question of all: RemNote does not take the page's styles
 let screen: number | undefined;
 let toasts: string[] = [];
@@ -30,6 +31,7 @@ const plugin: any = ns({
   window: ns({
     openFloatingWidget: async (name: string) => {
       if (refuses) throw new Error('refused');
+      if (slow) await new Promise((r) => setTimeout(r, slow));
       floats.set(`float ${++opened}`, name);
       return `float ${opened}`;
     },
@@ -62,7 +64,7 @@ describe('the card for a second Opt+X', () => {
     endSecondPress();
     await settle();
     floats.clear();
-    [toasts, refuses, screen] = [[], false, 15];
+    [toasts, refuses, slow, screen] = [[], false, 0, 15];
   });
 
   it('comes also when RemNote does not take the style that puts it in its place', async () => {
@@ -122,6 +124,16 @@ describe('the card for a second Opt+X', () => {
     endSecondPress();
     await settle();
     assert.deepEqual([cards(), opened - before], [[], 0]);
+  });
+
+  it('a card that is slow to open: pressed again before it can be read, the question is only asked anew (2026-12-28)', async () => {
+    slow = 2500;
+    await ask();
+    await pass(1000);
+    assert.deepEqual([cards(), await isSecondPress('dismiss A')], [[], false]);
+    await ask();
+    await pass(4000); // the first opening has ended, and the second question stands on that card
+    assert.deepEqual([cards(), await isSecondPress('dismiss A')], [['Again for A'], true]);
   });
 
   it('asked for something else right after the answer: that card stays', async () => {

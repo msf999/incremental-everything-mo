@@ -27,6 +27,7 @@ import { showMessageDialog } from '../lib/message_dialog';
 import { canOpenInAnotherWindow } from '../lib/open_in_window';
 import { sendDocumentToAnotherWindow } from '../lib/send_to_window';
 import { forkHubActionShown } from '../lib/fork_gates'; // FORK (Deviation 13, b01355e sync)
+import { isQueuePage } from '../lib/queue_url'; // FORK (2026-12-28)
 import {
   MenuHubTarget,
   openAudioPlaylist,
@@ -197,7 +198,7 @@ function MenuHub() {
     try {
       const current = await plugin.storage.getSession<MenuHubTarget>(menuHubTargetKey);
       const url = await plugin.window.getURL().catch(() => '');
-      if (typeof url === 'string' && url.includes('/flashcards')) {
+      if (isQueuePage(url)) { // FORK (2026-12-28): Learn New too (lib/queue_url.ts)
         if (current?.mode === 'queue') return;
         await plugin.storage.setSession(menuHubTargetKey, {
           mode: 'queue',

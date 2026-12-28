@@ -39,6 +39,20 @@ describe('a review by keyboard', () => {
   });
 });
 
+describe('Cmd/Ctrl+→ (2026-12-28)', () => {
+  it('with the caret in a text is that text’s key: nothing is reviewed, and nothing said', async () => {
+    const w = await makeQueue(['A', 'B', 'C']);
+    w.mountMs = 100;
+    const none = w.plugin.focus.getFocusedRem;
+    w.plugin.focus.getFocusedRem = async () => w.plugin.rem.findOne('A'); // typing in the ✎ Edit panel
+    await w.press('next-in-queue');
+    assert.deepEqual([w.reviews('A'), w.onScreen(), w.toasts], [0, 'A', []]);
+    w.plugin.focus.getFocusedRem = none;
+    await w.press('next-in-queue');
+    assert.deepEqual([w.reviews('A'), w.onScreen()], [1, 'B']);
+  });
+});
+
 describe('a command that opens a popup', () => {
   for (const [name, id] of [
     ['Reschedule (Ctrl+J)', 'reschedule-incremental'],

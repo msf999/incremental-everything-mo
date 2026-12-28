@@ -15,7 +15,10 @@ import {
   SelectionType,
   TextSelection,
 } from '@remnote/plugin-sdk';
-import { currentIncRemKey } from './consts';
+import { currentIncRemKey, powerupCode } from './consts'; // FORK (2026-12-28): powerupCode
+import { isQueuePage } from './queue_url'; // FORK (2026-12-28)
+import { sayNotSaved } from './notice'; // FORK (2026-12-28)
+import { endOperationSuppression } from './operation_suppression'; // FORK (2026-12-28)
 import { initIncrementalRem } from '../register/powerups';
 import {
   REMOVE_PARENT_POWERUP_CODE,
@@ -45,7 +48,7 @@ export const createExtract = async (
     : await getEffectiveSelection(plugin);
   const url = await plugin.window.getURL();
 
-  if (!options?.selection && url.includes('/flashcards')) {
+  if (!options?.selection && isQueuePage(url)) { // FORK (2026-12-28): Learn New is a queue too (lib/queue_url.ts)
     const currentQueueItem = await plugin.queue.getCurrentCard();
     let isTargetingQueueContext = false;
 
@@ -145,6 +148,14 @@ export const createExtract = async (
     // 2. Extract selected text
     const extractRem = await plugin.rem.createRem();
     if (!extractRem) return;
+    // FORK (2026-12-28): a call refused while it is being made takes the half-made Rem away and is said. It was left
+    // behind, outside every document, and nothing told that there was no extract.
+    const orUndo = (step: Promise<unknown>) =>
+      step.catch(async (error) => {
+        await extractRem.remove().catch(() => undefined);
+        await sayNotSaved(plugin, 'The extract could not be made. Please try again.', error);
+        throw error;
+      });
 
     // Carry every reference pin the parent holds to an original reading source
     // (PDF/web highlight), so the bridge back to the source survives each level
@@ -162,8 +173,8 @@ export const createExtract = async (
       newText.push(' ', sourcePin);
     }
 
-    await extractRem.setText(newText);
-    await extractRem.setParent(rem);
+    await orUndo(extractRem.setText(newText));
+    await orUndo(extractRem.setParent(rem));
 
     // 3. Hide the source rem from queue display when this extract is reviewed.
     //
@@ -197,9 +208,9 @@ export const createExtract = async (
       rfqPowerup = null;
     }
     if (rfqPowerup) {
-      await rem.addPowerup(REMOVE_FROM_QUEUE_POWERUP_CODE);
+      await orUndo(rem.addPowerup(REMOVE_FROM_QUEUE_POWERUP_CODE));
     } else {
-      await extractRem.addPowerup(REMOVE_PARENT_POWERUP_CODE);
+      await orUndo(extractRem.addPowerup(REMOVE_PARENT_POWERUP_CODE));
     }
 
     // Make Incremental
@@ -246,10 +257,34 @@ export const createExtract = async (
     let isBack = false;
     let sect_r_start = 0;
 
-    const posInFront = frontStr.indexOf(selStr);
-    const posInBack = hasBackText ? backStr.indexOf(selStr) : -1;
+    // FORK (2026-12-28, reproduced live): of all the places where the words stand, front and back, the one nearest to
+    // where RemNote says the selection begins. Upstream took the first: in "the gap and the gap" the first "gap" got
+    // the mark and the pin for the second. RemNote counts 2 for what is no text (a pin), and 2 between front and back.
+    const cursorAt = (rt: RichTextInterface, textAt: number): number => {
+      let text = 0;
+      let cursor = 0;
+      for (const item of rt) {
+        const length = rtPlainStr([item]).length;
+        if (length > 0 && text + length > textAt) break;
+        text += length;
+        cursor += length || 2;
+      }
+      return cursor + Math.max(0, textAt - text);
+    };
+    const nearest = (rt: RichTextInterface, all: string, offset: number) => {
+      let best = { at: -1, off: Infinity };
+      for (let at = selStr ? all.indexOf(selStr) : -1; at >= 0; at = all.indexOf(selStr, at + 1)) {
+        const off = Math.abs(offset + cursorAt(rt, at) - r_start);
+        if (off < best.off) best = { at, off };
+      }
+      return best;
+    };
+    const inFront = nearest(frontText, frontStr, 0);
+    const inBack = hasBackText ? nearest(backText, backStr, cursorAt(frontText, frontStr.length) + 2) : { at: -1, off: Infinity };
+    const posInFront = inFront.at;
+    const posInBack = inBack.at;
 
-    if (posInFront >= 0 && (posInBack < 0 || r_start < frontStr.length)) {
+    if (posInFront >= 0 && inFront.off <= inBack.off) {
       isBack = false;
       sect_r_start = posInFront;
     } else if (posInBack >= 0) {
@@ -328,11 +363,11 @@ export const createExtract = async (
     };
 
     // 6. Save the Changes
-    if (isBack) {
-      await rem.setBackText(processRichText(backText, sect_r_start, sect_r_end));
-    } else {
-      await rem.setText(processRichText(frontText, sect_r_start, sect_r_end));
-    }
+    // FORK (2026-12-28): the extract is there by now; only its words are not marked when RemNote refuses this.
+    await (isBack
+      ? rem.setBackText(processRichText(backText, sect_r_start, sect_r_end))
+      : rem.setText(processRichText(frontText, sect_r_start, sect_r_end))
+    ).catch((error) => sayNotSaved(plugin, 'The extract is made, but its words could not be marked in the text.', error));
 
     return extractRem;
   } else if (selection.type === SelectionType.Rem) {
@@ -344,12 +379,17 @@ export const createExtract = async (
     await plugin.storage.setSession('plugin_operation_active', true);
     // FORK (2026-12-26): one Rem that RemNote refuses (it has been said) does not end the batch.
     const made: PluginRem[] = [];
+    let newOnes = 0; // FORK (2026-12-28)
     try {
       for (const rem of rems) {
+        const wasIncremental = await rem.hasPowerup(powerupCode).catch(() => false);
         await initIncrementalRem(plugin, rem, {
           skipFlagManagement: true,
           skipInitialCascade: options?.skipInitialCascade,
-        }).then(() => void made.push(rem), () => undefined);
+        }).then(() => {
+          made.push(rem);
+          if (!wasIncremental) newOnes++;
+        }, () => undefined);
       }
     } finally {
       // Normally we DON'T clear the flag here — each initIncrementalRem fires
@@ -360,9 +400,9 @@ export const createExtract = async (
       // intervalBatchSave fires the real cascade), no cascade runs to clear the
       // flag — so we must clear it here ourselves. Also clear defensively if no
       // rems were processed (e.g., empty selection).
-      if (made.length === 0 || options?.skipInitialCascade) {
-        await plugin.storage.setSession('plugin_operation_active', false);
-      }
+      // FORK (2026-12-28, reproduced live): nor does one run for a Rem that was incremental already. The flag stayed up,
+      // and no tag taken off and no date changed by hand was dealt with until the plugin's next job.
+      if (newOnes === 0 || options?.skipInitialCascade) await endOperationSuppression(plugin);
     }
     return made;
   } else {

@@ -1,4 +1,5 @@
 import { ReactRNPlugin, SelectionType } from '@remnote/plugin-sdk';
+import { isQueuePage } from '../lib/queue_url'; // FORK (2026-12-28)
 import {
   HIDE_IN_QUEUE_POWERUP_CODE,
   REMOVE_FROM_QUEUE_POWERUP_CODE,
@@ -44,7 +45,7 @@ async function runAddPowerupCommand(plugin: ReactRNPlugin, powerup: string) {
   const sel = await plugin.editor.getSelection();
   const selType = sel?.type;
 
-  if (url.includes('/flashcards') && currentCard) {
+  if (isQueuePage(url) && currentCard) { // FORK (2026-12-28): Learn New too (lib/queue_url.ts)
     let isTargetingCurrentCard = false;
     if (!selType) {
       isTargetingCurrentCard = true;

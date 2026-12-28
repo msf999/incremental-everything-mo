@@ -475,7 +475,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
       // IncRem via session storage). Mirrors 'Review in Editor (Execute Repetition)'.
       let target: PluginRem | undefined;
       const url = await plugin.window.getURL();
-      const isQueue = !!(url && url.includes('/flashcards'));
+      const isQueue = isQueuePage(url); // FORK (2026-12-28): Learn New too
       if (isQueue) {
         const currentQueueItem = await plugin.queue.getCurrentCard();
         let remId = currentQueueItem?.remId;
@@ -3139,7 +3139,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
       // Fallback: look for focused rem or queue card if no session key provided
       if (!remId) {
         const url = await plugin.window.getURL();
-        if (url.includes('/flashcards')) {
+        if (isQueuePage(url)) { // FORK (2026-12-28): Learn New too
           const card = await getQueueVisibleCard(plugin);
           if (card) {
             remId = card.remId;
@@ -3358,7 +3358,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
       // Resolve a context rem (focused rem in editor, current card in queue).
       let remId: string | undefined;
       const url = await plugin.window.getURL();
-      const isQueue = url.includes('/flashcards');
+      const isQueue = isQueuePage(url); // FORK (2026-12-28): Learn New too
       if (isQueue) {
         const card = await plugin.queue.getCurrentCard();
         if (card?.remId) remId = card.remId;
@@ -3951,7 +3951,13 @@ export async function registerCommands(plugin: ReactRNPlugin) {
     name: 'Next Item in Queue',
     keyboardShortcut: 'mod+right',
     quickCode: 'next',
-    action: runNextInQueueAction,
+    // FORK (2026-12-28, reproduced live): in a text this key means "to the end of the line" ("the next word" on Windows),
+    // and RemNote runs the command as well. Pressed while typing in the ✎ Edit panel it recorded a review, took the item
+    // away, and the rest of what was typed went nowhere; in a document it said "only works in the queue" each time.
+    action: async () => {
+      if (await plugin.focus.getFocusedRem().catch(() => undefined)) return;
+      return runNextInQueueAction();
+    },
   });
 
   // Alternate binding for the Next button. Registered as its own command (like

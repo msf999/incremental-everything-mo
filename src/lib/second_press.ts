@@ -55,8 +55,13 @@ interface Question {
   until: number;
 }
 
+/** (2026-12-28) Without the card on the screen a press answers only this soon after the first: two quick presses. */
+const QUICK_MS = 400;
+
 let asked: Question | null = null;
 let floatId: string | undefined;
+/** RemNote gave no card, and the question went up as a toast. */
+let asToast = false;
 /** The card is opened and closed one after the other, however fast the presses follow. */
 let turn: Promise<void> = Promise.resolve();
 /** Done once, at the first question. */
@@ -81,7 +86,9 @@ export async function isSecondPress(key: string): Promise<boolean> {
   // The time is asked for here as well: Chrome holds back the timers of a frame nobody sees, up to a second or two.
   if (question?.key !== key || Date.now() >= question.until) return false;
   // RemNote can close the card by itself, on Escape say. Without an id it is only just opening (two quick presses),
-  // or a toast stands in for it: then the time alone decides.
+  // or a toast stands in for it: then the time alone decides. (2026-12-28, reproduced live) A card that is slow to open
+  // cannot have been read: pressed again after a second, because nothing seemed to happen, the item was dismissed.
+  if (!floatId && !asToast && Date.now() - (question.until - COUNTS_MS) > QUICK_MS) return false;
   const isUp = !floatId || (await question.plugin.window.isFloatingWidgetOpen(floatId).catch(() => true));
   return isUp && asked === question;
 }
@@ -90,6 +97,7 @@ export async function isSecondPress(key: string): Promise<boolean> {
 export function askForSecondPress(plugin: RNPlugin, key: string, message: string): void {
   const question: Question = { plugin, key, until: Date.now() + COUNTS_MS };
   asked = question;
+  asToast = false;
   // Without it the card opens all the same, only not in its place.
   prepared ??= prepare(plugin).catch((error) => console.warn('[SecondPress] not prepared', error));
   inTurn(async () => {
@@ -103,6 +111,7 @@ export function askForSecondPress(plugin: RNPlugin, key: string, message: string
     } catch (error) {
       console.warn('[SecondPress] no card, so a toast', error);
       floatId = undefined;
+      asToast = true;
       await plugin.app.toast(message);
     }
   });
