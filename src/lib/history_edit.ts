@@ -14,6 +14,7 @@ import { updateSRSDataForRem } from './scheduler';
 import { priorityStampFor } from './incremental_rem/types';
 import { sanitizeNote } from './history_notes';
 import { tryParseJson } from './utils';
+import { readHistoryText } from './history_slot'; // FORK (2026-12-28)
 import { safeRemTextToString } from './pdfUtils';
 
 /**
@@ -68,14 +69,12 @@ async function resolveHistoryStore(
   if (!rem) return null;
 
   if (await rem.hasPowerup(powerupCode)) {
-    const parsed = tryParseJson(await rem.getPowerupProperty(powerupCode, repHistorySlotCode));
+    const parsed = tryParseJson(await readHistoryText(rem, powerupCode, repHistorySlotCode)); // FORK (2026-12-28)
     return { kind: 'incremental', rem, history: Array.isArray(parsed) ? parsed : [] };
   }
 
   if (await rem.hasPowerup(dismissedPowerupCode)) {
-    const parsed = tryParseJson(
-      await rem.getPowerupProperty(dismissedPowerupCode, dismissedHistorySlotCode)
-    );
+    const parsed = tryParseJson(await readHistoryText(rem, dismissedPowerupCode, dismissedHistorySlotCode)); // FORK (2026-12-28)
     return { kind: 'dismissed', rem, history: Array.isArray(parsed) ? parsed : [] };
   }
 

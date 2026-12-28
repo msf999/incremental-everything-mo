@@ -75,10 +75,14 @@ import { stampNoteAndContext, consumePendingReviewNote, setPendingReviewNote, bu
 import { recordIncRemRep } from '../queue_session';
 import { transferToDismissed } from '../dismissed';
 import { addDays } from '../calendar_days'; // FORK (2026-12-26)
+import { sayNotSaved } from '../notice'; // FORK (2026-12-28)
+import { untilAnswered } from '../track'; // FORK (2026-12-28)
 import { handleCardPriorityInheritance } from '../card_priority/card_priority_inheritance';
 import { applySchedulerChoice } from '../scheduler_choice';
 import { SchedulerChoice } from '../scheduler_core';
 import { pendingReviewJobQueueKey, incremReviewStartTimeKey, powerupCode } from '../consts';
+import { dismissedPowerupCode, QueueDismissal } from '../consts'; // FORK (2026-12-28)
+import { removeIncrementalRemCache, updateIncrementalRemCache } from './cache'; // FORK (2026-12-28)
 import { updateHistoryEntry } from '../history_edit';
 import { companionSessionInTurn, queueSecondsBefore, takeCompanionHandoff } from '../companion/handoff';
 
@@ -167,7 +171,10 @@ export interface DismissJob extends ReviewJobBase {
 export interface RescheduleJob extends ReviewJobBase {
   kind: 'reschedule';
   intervalDays: number;
-  newPriority: number;
+  /** FORK (2026-12-28): left out to keep the Rem's own. A table drawn a while ago sent an old one, and that was written. */
+  newPriority?: number;
+  /** FORK (2026-12-28): a day picked once, not a new interval for the item (`keepsInterval` of a history entry). */
+  keepsInterval?: boolean;
   /** 'queue' records a rescheduledInQueue entry with the turn's duration. */
   context: 'queue' | 'editor';
   /** Queue only; null when the queue recorded no start time for this item. */
@@ -198,11 +205,46 @@ export const newReviewJobId = (remId: string): string =>
  */
 export async function enqueueReviewJobs(plugin: RNPlugin, jobs: ReviewJob[]): Promise<void> {
   if (jobs.length === 0) return;
-  const queue = (await plugin.storage.getSession<ReviewJob[]>(pendingReviewJobQueueKey)) || [];
-  await plugin.storage.setSession(pendingReviewJobQueueKey, [...queue, ...jobs]);
+  // FORK (2026-12-28): tried again when RemNote refuses it: the keys that hand a job over had nothing to say it with.
+  // A job stands in the list once, whichever try put it there.
+  await untilAnswered(
+    'handing a review job over',
+    async () => {
+      const queue = (await plugin.storage.getSession<ReviewJob[]>(pendingReviewJobQueueKey)) || [];
+      const others = queue.filter((job) => !jobs.some((j) => j.id === job.id));
+      await plugin.storage.setSession(pendingReviewJobQueueKey, [...others, ...jobs]);
+    },
+    { tries: 3 }
+  );
 }
 
 export const enqueueReviewJob = (plugin: RNPlugin, job: ReviewJob) => enqueueReviewJobs(plugin, [job]);
+
+/**
+ * FORK (2026-12-28, reproduced live). Dismiss in the queue's answer row keeps the history, and then takes the Incremental
+ * tag off and the item away in one go: with the item goes the row's frame. A tag that RemNote did not take off left the
+ * item with both tags, due, and missing from the plugin's list, and nothing said so. Run in the hidden frame a second
+ * later: the tag is taken off after all; or it is said, and the item is back on the list.
+ */
+export async function finishQueueDismissal(plugin: RNPlugin, { remId, name, at }: QueueDismissal): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, Math.max(0, at + 1000 - Date.now())));
+  await untilAnswered(
+    'taking the Incremental tag off',
+    async () => {
+      const rem = await plugin.rem.findOne(remId);
+      // Both tags: a Rem that was made incremental again meanwhile has no Dismissed one.
+      if (!(await rem?.hasPowerup(dismissedPowerupCode)) || !(await rem?.hasPowerup(powerupCode))) return;
+      await rem!.removePowerup(powerupCode);
+      await removeIncrementalRemCache(plugin, remId);
+    },
+    { tries: 3 }
+  ).catch(async (error) => {
+    await sayNotSaved(plugin, `“${name || 'An item'}” could not be dismissed: it is still incremental, and comes back.`, error);
+    const rem = await plugin.rem.findOne(remId);
+    const incRem = rem && (await getIncrementalRemFromRem(plugin, rem));
+    if (incRem) await updateIncrementalRemCache(plugin, incRem);
+  });
+}
 
 // FORK (10297b3 sync, adversarial review) — which Rems have a review job that is not finished,
 // or finished a moment ago.
@@ -486,12 +528,12 @@ export async function runReviewJob(
       // The history goes to the Dismissed powerup BEFORE the Incremental one
       // is removed, which takes its slots with it.
       await transferToDismissed(plugin, rem, history);
-      if (job.rep) {
-        await addToIncrementalHistory(plugin, remId, { dismissed: true });
-      } else {
-        await addDismissalToIncrementalHistory(plugin, remId);
-      }
-      await rem.removePowerup(powerupCode);
+      // FORK (2026-12-28): the sidebar's list is no reason to say "could not be dismissed"; and the tag is tried twice.
+      await (job.rep
+        ? addToIncrementalHistory(plugin, remId, { dismissed: true })
+        : addDismissalToIncrementalHistory(plugin, remId)
+      ).catch((error) => console.warn('[ReviewJobs] dismissed; the sidebar list could not be written', remId, error));
+      await untilAnswered('taking the Incremental tag off', () => rem.removePowerup(powerupCode), { tries: 2 });
       cache.set(remId, null);
       return {};
     }
@@ -503,15 +545,9 @@ export async function runReviewJob(
       // Left untouched, it is neither written nor stamped.
       const untouchedPlaceholder =
         incRem.prioritySource === 'fallback' && job.newPriority === incRem.priority;
-      const priorityChanged =
+      let priorityChanged =
+        job.newPriority !== undefined &&
         !untouchedPlaceholder && (job.newPriority !== incRem.priority || incRem.prioritySource !== 'slot');
-      if (priorityChanged) {
-        // recordHistory: false — the reschedule entry below carries this priority.
-        await setIncRemPriority(plugin, rem, job.newPriority, { recordHistory: false });
-      }
-      if (job.schedulerChoice) {
-        await applySchedulerChoice(plugin, rem, job.schedulerChoice);
-      }
 
       const nextRepDate = addDays(job.confirmedAt, job.intervalDays); // FORK (2026-12-26)
       const scheduledDate = incRem.nextRepDate;
@@ -525,8 +561,10 @@ export async function runReviewJob(
         daysEarlyOrLate: Math.round(daysDifference * 10) / 10,
         // An editor reschedule does not imply the item was read.
         reviewTimeSeconds: job.context === 'queue' ? job.reviewTimeSeconds ?? undefined : undefined,
-        ...(untouchedPlaceholder ? {} : { priority: job.newPriority }), // the NEW priority set during reschedule (FORK #13: not a placeholder)
+        // the NEW priority set during reschedule (FORK #13: not a placeholder); none was set: the Rem's own
+        ...(untouchedPlaceholder ? {} : job.newPriority === undefined ? priorityStampFor(incRem) : { priority: job.newPriority }),
         eventType: job.context === 'queue' ? 'rescheduledInQueue' : 'rescheduledInEditor',
+        ...(job.keepsInterval ? { keepsInterval: true } : {}), // FORK (2026-12-28)
       };
 
       // Attach the user's reason (if typed) + a reading-state snapshot to the entry.
@@ -536,6 +574,20 @@ export async function runReviewJob(
       // FORK (#1/#9): a failed write is reported, not cached as rescheduled.
       const saved = await updateSRSDataForRem(plugin, remId, nextRepDate, history, rem);
       if (!saved) return notSaved(plugin, remId, rescheduleEntry, 'The new date could not be written.');
+      // FORK (2026-12-28): the priority and the scheduler once the date stands. Upstream writes them first, and after a
+      // refused date the priority had changed all the same, while the notice said that nothing was saved.
+      if (priorityChanged) {
+        // recordHistory: false — the reschedule entry above carries this priority.
+        await setIncRemPriority(plugin, rem, job.newPriority!, { recordHistory: false }).catch(async (error) => {
+          priorityChanged = false;
+          await sayNotSaved(plugin, 'The new date is saved, the new priority is not. Please set it again.', error);
+        });
+      }
+      if (job.schedulerChoice) {
+        await applySchedulerChoice(plugin, rem, job.schedulerChoice).catch((error) =>
+          sayNotSaved(plugin, 'The new date is saved, the scheduler you chose is not. Please choose it again.', error)
+        );
+      }
       cache.set(remId, reviewedEntry(incRem, nextRepDate, saved, priorityChanged ? job.newPriority : undefined));
 
       // The cascade only matters when a priority changed; it used to run on

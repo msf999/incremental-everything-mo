@@ -36,7 +36,8 @@ import { stampNoteAndContext, setPendingReviewNote } from '../history_notes';
 import { updateIncrementalRemCache } from './cache';
 import { markIncRemDirty } from './persistence'; // FORK (10297b3 sync)
 import { takeUpDismissedHistory } from '../dismissed'; // FORK (2026-12-26)
-import { sayNotSaved } from '../notice'; // FORK (2026-12-26)
+import { sayNotSaved, showNoticeSurely } from '../notice'; // FORK (2026-12-26)
+import { readHistoryText } from '../history_slot'; // FORK (2026-12-28)
 import { addDays } from '../calendar_days'; // FORK (2026-12-26)
 import { registerRemsAsPdfKnown, registerRemsAsHtmlKnown, isHtmlSource } from '../pdfUtils';
 import { syncPriorityBand } from '../priority_bands';
@@ -299,8 +300,8 @@ async function appendIncRemPriorityChange(
  */
 async function readHistorySlot(rem: PluginRem): Promise<IncrementalRep[] | 'unreadable'> {
   try {
-    const raw = await rem.getPowerupProperty(powerupCode, repHistorySlotCode);
-    if (raw === undefined || raw === null || String(raw).trim() === '') return [];
+    const raw = await readHistoryText(rem, powerupCode, repHistorySlotCode); // FORK (2026-12-28)
+    if (raw === '') return [];
     const parsed = tryParseJson(raw);
     return Array.isArray(parsed) ? (parsed as IncrementalRep[]) : 'unreadable';
   } catch {
@@ -340,6 +341,28 @@ async function noteIfStillOnItem(plugin: RNPlugin, remId: string) {
       await recordQueueWidgetEvent(plugin, 'advance:still-on-item', remId);
     }
   } catch {}
+}
+
+/**
+ * FORK (2026-12-28): after a save, the plugin's own list could not be written. No reason to call the save "not saved":
+ * pressed again as told, a second one stood in the history. The next pass puts the list right (Deviation 22).
+ */
+const listNotWritten = (error: unknown) => console.warn('[IncRem] saved; the list could not be written', error);
+
+/** FORK (2026-12-28): moves the queue on after a save. Refused, the item stays on the screen, but it is saved. */
+async function moveOnAfterSave(plugin: RNPlugin, remId: string): Promise<void> {
+  try {
+    await plugin.queue.removeCurrentCardFromQueue();
+  } catch (error) {
+    console.error('[IncRem] saved, but RemNote did not move on', remId, error);
+    await showNoticeSurely(plugin, {
+      title: 'Saved',
+      message: 'This item is saved, but RemNote did not move on. Go on with Next if the row says “Already reviewed”, else with Skip.',
+      tone: 'info',
+    });
+    return;
+  }
+  void noteIfStillOnItem(plugin, remId); // FORK (2026-11-14)
 }
 
 /**
@@ -401,6 +424,9 @@ export async function updateReviewRemData(
   if (!nextSpacing) {
     return null;
   }
+  // FORK (2026-11-21): "weekdays" and "weekends" by the setting Weekend Days. (2026-12-28) Read before the note goes
+  // into the entry below: a refusal after that lost the note.
+  const weekend = await getIESetting(plugin, rotationWeekendId);
 
   const newHistory = [...nextSpacing.newHistory];
   const lastEntry = newHistory[newHistory.length - 1];
@@ -433,8 +459,6 @@ export async function updateReviewRemData(
     // "every 2 weeks on monday"), whose skipped weeks or months are counted from the date
     // the item was due on, so a late review keeps the rhythm. No rotation, or one that
     // cannot be read: the scheduler decides.
-    // FORK (2026-11-21): "weekdays" and "weekends" by the setting Weekend Days.
-    const weekend = await getIESetting(plugin, rotationWeekendId);
     const rotated = nextRotationDate(parseRotation(incRem.rotation, { weekend }), Date.now(), incRem.nextRepDate);
     if (rotated) {
       nextRepDateToUse = rotated.date;
@@ -523,7 +547,11 @@ export async function handleNextRepetitionClick(
     await beginQueueActionSuppression(plugin); // FORK (2026-10-10): a lease — see operation_suppression
 
     // 1. Capture the exact new data calculated by the review
-    const reviewResult = await updateReviewRemData(plugin, incRem);
+    // FORK (2026-12-28): a refused read is said as well. From the keyboard it ended in the console only.
+    const reviewResult = await updateReviewRemData(plugin, incRem).catch(async (error) => {
+      await sayNotSaved(plugin, 'This review could not be saved. The item stays due; please try again.', error);
+      return null;
+    });
 
     // FORK (2026-08-14, bug-hunt #9): null means nothing was written to the Rem.
     // Upstream fell through here and advanced anyway, so the IncRem left the queue
@@ -545,7 +573,7 @@ export async function handleNextRepetitionClick(
     };
 
     // 3. Update the cache with guaranteed fresh data
-    await updateIncrementalRemCache(plugin as any, updatedIncRem);
+    await updateIncrementalRemCache(plugin as any, updatedIncRem).catch(listNotWritten);
     if (options?.advanceQueue === false) {
       await endOperationSuppression(plugin); // FORK (2026-12-23): before the caller opens the Rem
       return true;
@@ -563,11 +591,10 @@ export async function handleNextRepetitionClick(
     await endOperationSuppression(plugin);
     if (options?.stillShown?.() === false) return true; // FORK (2026-12-26)
     await markLeftAfterReview(plugin, incRem.remId); // FORK (2026-11-14)
-    await plugin.queue.removeCurrentCardFromQueue();
-    void noteIfStillOnItem(plugin, incRem.remId); // FORK (2026-11-14)
+    await moveOnAfterSave(plugin, incRem.remId);
     return true;
   } finally {
-    await plugin.storage.setSession('plugin_operation_active', false);
+    await endOperationSuppression(plugin); // FORK (2026-12-28): never throws
   }
 }
 
@@ -657,7 +684,7 @@ export async function handleNextRepetitionManualOffset(
       history: saved,
     };
 
-    await updateIncrementalRemCache(plugin as any, updatedIncRem);
+    await updateIncrementalRemCache(plugin as any, updatedIncRem).catch(listNotWritten);
     // FORK (2026-11-15, review): the review mark as soon as the review is saved, as in
     // updateReviewRemData — the picker's "Open in …" returns below and advances itself, and
     // its review was the only one left without a mark.
@@ -670,11 +697,10 @@ export async function handleNextRepetitionManualOffset(
     await requestQueueDashboardRefocus(plugin, 'handleNextRepetitionManualOffset');
     await endOperationSuppression(plugin); // FORK (2026-10-10): before the advance, see handleNextRepetitionClick
     await markLeftAfterReview(plugin, incRem.remId); // FORK (2026-11-14)
-    await plugin.queue.removeCurrentCardFromQueue();
-    void noteIfStillOnItem(plugin, incRem.remId); // FORK (2026-11-14)
+    await moveOnAfterSave(plugin, incRem.remId);
     return true;
   } finally {
-    await plugin.storage.setSession('plugin_operation_active', false);
+    await endOperationSuppression(plugin); // FORK (2026-12-28): never throws
   }
 }
 
@@ -733,12 +759,12 @@ export async function rescheduleWithoutReview(
       ...incRem,
       nextRepDate: targetDay,
       history: saved,
-    });
+    }).catch(listNotWritten);
 
     await endOperationSuppression(plugin); // FORK (2026-10-10): before the advance, see handleNextRepetitionClick
-    await plugin.queue.removeCurrentCardFromQueue();
+    await moveOnAfterSave(plugin, incRem.remId);
   } finally {
-    await plugin.storage.setSession('plugin_operation_active', false);
+    await endOperationSuppression(plugin); // FORK (2026-12-28): never throws
   }
 }
 
@@ -1276,7 +1302,8 @@ export async function initIncrementalRem(plugin: ReactRNPlugin, rem: PluginRem, 
       // priority popup flow), skip it here — the deferred tail re-adds this rem to the
       // cache in the persistent index widget, off the popup's critical path.
       if (!options?.deferCacheUpdate) {
-        await updateIncrementalRemCache(plugin, parsedIncRem.data);
+        // FORK (2026-12-28): thrown on, this took the finished extract away again without a word (lib/extract.ts).
+        await updateIncrementalRemCache(plugin, parsedIncRem.data).catch(listNotWritten);
       }
 
       // Register in the known_pdf_rems_ / known_html_rems_ synced indexes so
@@ -1311,7 +1338,7 @@ export async function initIncrementalRem(plugin: ReactRNPlugin, rem: PluginRem, 
       // If cascade IS pending, leave the flag up — the cascade tracker will clear it.
       // (Matches the correct pattern from batch_priority.tsx)
       if (!options?.skipFlagManagement && !triggeredCascade) {
-        await plugin.storage.setSession('plugin_operation_active', false);
+        await endOperationSuppression(plugin); // FORK (2026-12-28): never throws
       }
     }
   }

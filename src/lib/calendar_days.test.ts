@@ -59,7 +59,8 @@ describe('a date some days on', () => {
   it('is that many calendar days away at any hour, also where the clocks change in between', () => {
     const zone = process.env.TZ;
     try {
-      for (const tz of ['Australia/Sydney', 'Europe/Berlin', 'Asia/Muscat']) {
+      // In Cairo and Santiago the clocks change at midnight, and one day a year has 23 hours from midnight on (2026-12-28).
+      for (const tz of ['Australia/Sydney', 'Europe/Berlin', 'Asia/Muscat', 'Africa/Cairo', 'America/Santiago']) {
         process.env.TZ = tz;
         for (let i = 0; i < 366; i++) {
           for (const [h, min] of [[0, 30], [12, 0], [23, 30]]) {

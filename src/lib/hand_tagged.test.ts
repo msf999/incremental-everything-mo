@@ -233,6 +233,19 @@ describe('a Rem tagged #Incremental by hand', () => {
       plugin.date.getDailyDoc = getDailyDoc;
       [console.warn, console.error] = say;
     }
+    // By the next change of the Rem, not only by the command below (2026-12-28).
+    const real = global.setTimeout;
+    (global as any).setTimeout = (fn: () => void) => real(fn, 1);
+    try {
+      noteHandTagged(plugin, 'n');
+      for (let i = 0; i < 200 && text('n', 'priority') === undefined; i++) await new Promise((r) => real(r, 10));
+      await new Promise((r) => real(r, 40));
+    } finally {
+      global.setTimeout = real;
+    }
+    assert.equal(text('n', 'priority'), '23');
+    rems.get('n')!.values.clear();
+    for (const id of [...rems.keys()]) if (id.startsWith('n/')) rems.delete(id);
     assert.equal(text('n', 'priority'), undefined);
     assert.deepEqual(await fillInAll(plugin), { filled: 1, failed: 0 });
     assert.equal(text('n', 'priority'), '23');

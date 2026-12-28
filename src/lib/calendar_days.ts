@@ -18,7 +18,9 @@ export function addDays(from: number, days: number): number {
 
 /** Calendar days from today to the day of `ms`: 0 today, 1 tomorrow, negative for days gone by. */
 export function calendarDaysUntil(ms: number, now: number = Date.now()): number {
-  return dayjs(ms).startOf('day').diff(dayjs(now).startOf('day'), 'day');
+  // (2026-12-28) Rounded: where clocks change at midnight (Cairo, Santiago) one day a year has 23 hours, and "tomorrow"
+  // counted as today.
+  return Math.round((dayjs(ms).startOf('day').valueOf() - dayjs(now).startOf('day').valueOf()) / 86_400_000);
 }
 
 const lengthText = (days: number): string =>

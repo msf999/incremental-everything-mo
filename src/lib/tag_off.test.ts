@@ -50,7 +50,7 @@ async function start() {
   registerGlobalRemChangedListener(plugin);
   await loadIncrementalRemCache(plugin);
   return {
-    plugin, session, rem,
+    plugin, session, rem, tags, values,
     busyFor: (ms: number) => session.set(OPERATION_ACTIVE_KEY, Date.now() + ms),
     takeTagOff: async (id: string) => {
       await rem(id).removePowerup(powerupCode);
@@ -104,6 +104,24 @@ describe('the history of a Rem whose tag was taken off by hand is kept on the Di
     await pause(4500);
     assert.deepEqual(w.kept('a'), [2, 1]);
   });
+
+  // (2026-12-28) A Rem with both tags: dismissed long ago, made incremental again, and the old tag could not be taken
+  // off; or tagged by hand on top of it. Reviewed since.
+  for (const job of [false, true]) {
+    it(`and with it the reviews since, from a Rem that has the Dismissed tag as well${job ? ', while a job runs' : ''}`, async () => {
+      const w = await start();
+      w.tags.get('a')!.add(dismissedPowerupCode);
+      w.values.set(`a/${dismissedHistorySlotCode}`, HISTORY);
+      const since = [5, 6, 7].map((n) => ({ date: n * 1000, scheduled: n * 1000, nextRepMs: 2e12 }));
+      w.values.set(`a/${powerupCode}`, JSON.stringify([...JSON.parse(HISTORY), ...since]));
+      await loadIncrementalRemCache(w.plugin);
+      if (job) w.busyFor(500);
+      await w.takeTagOff('a');
+      await pause(job ? 4500 : 1500);
+      const dates = JSON.parse(w.values.get(`a/${dismissedHistorySlotCode}`)).map((h: any) => h.date).filter((d: number) => d < 1e6);
+      assert.deepEqual([dates, w.listed('a')], [[1000, 2000, 5000, 6000, 7000], false]);
+    });
+  }
 
   it('and is not kept twice when it was the plugin that dismissed the Rem', async () => {
     const w = await start();

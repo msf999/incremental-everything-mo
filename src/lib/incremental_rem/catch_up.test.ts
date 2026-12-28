@@ -4,7 +4,7 @@
  * The fake plugin is warm_load.test.ts's, with Rems that can lose their tag. Run with upstream's tests.
  */
 import '../sdk_test_env';
-import { describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   catchUpIncRemCache, dropIncRemFromCache, loadIncrementalRemCache, removeIncrementalRemCache, updateIncrementalRemCache,
@@ -312,6 +312,46 @@ describe('the Incremental Rem cache catches up', () => {
     w.session.set(allIncrementalRemSlimKey, before[1]);
     await catchUpIncRemCache(w.plugin, 'on the clock');
     assert.equal(w.cached().get('rem5')!.nextRepDate, NEXT + 9 * DAY);
+  });
+});
+
+describe('the pass over the list, when something was refused or left out (2026-12-28)', () => {
+  const say = [console.warn, console.error];
+  beforeEach(() => void (console.warn = console.error = () => undefined));
+  afterEach(() => void ([console.warn, console.error] = say));
+
+  it('brings the full list and the slim one together after one of them could not be written', async () => {
+    const w = makeWorld(20);
+    await loadAndPersist(w.plugin);
+    const set = w.plugin.storage.setSession;
+    let n = 0;
+    w.plugin.storage.setSession = (k: string, v: unknown) => (k === allIncrementalRemKey && ++n === 1 ? Promise.reject(new Error('refused')) : set(k, v));
+    w.add('new', { priority: 3 }); // made incremental here: the full list is refused, the slim one is taken
+    await updateIncrementalRemCache(w.plugin, { remId: 'new', nextRepDate: NEXT, priority: 3, history: w.rems.get('new')!.history }).catch(() => undefined);
+    const reads: number[] = [];
+    for (let pass = 0; pass < 4; pass++) {
+      w.stats.slotReads = 0;
+      await catchUpIncRemCache(w.plugin, 'test');
+      reads.push(w.stats.slotReads);
+    }
+    assert.deepEqual([w.slimIds().includes('new'), w.cached().has('new'), reads[3]], [true, true, 0]);
+  });
+
+  it('keeps the mark of a Rem that RemNote left out of its list of tagged Rems', async () => {
+    const w = makeWorld(20);
+    await loadAndPersist(w.plugin);
+    takeMarkedSinceCatchUp();
+    w.rems.get('rem7')!.priority = 99; // a property row edited by hand
+    markIncRemDirty(w.plugin, 'rem7');
+    const whole = w.plugin.powerup.getPowerupByCode;
+    w.plugin.powerup.getPowerupByCode = async () => {
+      const powerup = await whole();
+      return { taggedRem: async () => (await powerup.taggedRem()).slice(0, 5) };
+    };
+    await catchUpIncRemCache(w.plugin, 'test');
+    w.plugin.powerup.getPowerupByCode = whole;
+    await catchUpIncRemCache(w.plugin, 'test');
+    assert.equal(w.cached().get('rem7')!.priority, 99);
   });
 });
 

@@ -126,10 +126,12 @@ export class SuppressionLease {
 // cannot leave the listener silenced for more than a few seconds.
 export const QUEUE_ACTION_LEASE_MS = 20_000;
 
+// (2026-12-28) Neither throws: the flag only quietens a listener, and the lease ends by itself. A refusal here lost the
+// review before it was saved, or had a saved one called "not saved".
 export async function beginQueueActionSuppression(plugin: RNPlugin): Promise<void> {
-  await plugin.storage.setSession(OPERATION_ACTIVE_KEY, Date.now() + QUEUE_ACTION_LEASE_MS);
+  await plugin.storage.setSession(OPERATION_ACTIVE_KEY, Date.now() + QUEUE_ACTION_LEASE_MS).catch(() => undefined);
 }
 
 export async function endOperationSuppression(plugin: RNPlugin): Promise<void> {
-  await plugin.storage.setSession(OPERATION_ACTIVE_KEY, false);
+  await plugin.storage.setSession(OPERATION_ACTIVE_KEY, false).catch(() => undefined);
 }

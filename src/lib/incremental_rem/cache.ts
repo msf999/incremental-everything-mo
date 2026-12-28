@@ -567,6 +567,9 @@ let writtenByLastPass = new Map<string, Pick<SlimIncRem, 'nextRepDate' | 'priori
 /** A history entry this young may belong to a write still under way in another frame. */
 const CATCH_UP_IN_FLIGHT_MS = 60_000;
 
+/** (2026-12-28) Rems that the last pass left off the list, because they had gone from it while it was reading. */
+const leftOffOnce = new Set<string>();
+
 const lastEntryAt = (r: IncrementalRem): number => r.history?.[r.history.length - 1]?.date ?? 0;
 
 /**
@@ -612,7 +615,10 @@ export async function catchUpIncRemCache(plugin: RNPlugin, why: string): Promise
     const unsaved = new Set<string>();
     await mapWithConcurrency(missing, LOAD_CONCURRENCY, async (id) => {
       const rem = await plugin.rem.findOne(id);
-      if (rem && (await rem.hasPowerup(powerupCode))) return;
+      if (rem && (await rem.hasPowerup(powerupCode))) {
+        if (marked.has(id)) unsaved.add(id); // (2026-12-28) not read in this pass, so its mark stays
+        return;
+      }
       // (2026-12-26) Changed on this device: its tag may have gone while the change listener stood down for a
       // job, and then nobody has kept its history. The entry stays until that is done.
       if (rem && marked.has(id)) {
@@ -654,10 +660,14 @@ export async function catchUpIncRemCache(plugin: RNPlugin, why: string): Promise
           continue;
         }
         // (2026-12-26) Taken off the list while this pass was reading it: dismissed here. It stays off.
-        if (!old && cachedIds.has(entry.remId)) {
+        // (2026-12-28) For one pass. The full list and the slim one are two writes, and when only the full one was refused
+        // the Rem looked like this at every pass, and was missing from the Rems Table until a restart.
+        if (!old && cachedIds.has(entry.remId) && !leftOffOnce.has(entry.remId)) {
+          leftOffOnce.add(entry.remId);
           underWay.add(entry.remId);
           continue;
         }
+        leftOffOnce.delete(entry.remId);
         if (old && sameEntry(old, entry, startOfToday)) continue;
         changes.set(entry.remId, entry);
         writes.set(entry.remId, toSlim(entry));

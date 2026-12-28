@@ -20,6 +20,7 @@ import {
 import { getIESetting } from './settings';
 import { ignoreSameDayReviewsId } from './consts';
 import { addDays } from './calendar_days'; // FORK (2026-12-26)
+import { untilAnswered } from './track'; // FORK (2026-12-28)
 dayjs.extend(relativeTime);
 
 function removeResponsesBeforeEarlyResponses(history: IncrementalRep[]) {
@@ -287,14 +288,18 @@ export async function getNextSpacingDateForRem(
  *          nothing was written.
  */
 /**
- * FORK (2026-11-15, review 3 #2): `history` with the 'priorityChange' entries that are in the
- * slot now but not in `history` and are newer than every entry it took from the slot (all but
- * its last). Each goes before the caller's last entry when it is older than that entry, after
- * it otherwise — and then the new last entry carries the next-rep stamp, the invariant
- * `getIncrementalRemFromRem` falls back on. Never throws: a slot it cannot read changes nothing.
+ * FORK (2026-11-15, review 3 #2): `history` with the entries that are in the slot now but not in
+ * `history` and are newer than every entry it took from the slot (all but its last). Each goes
+ * before the caller's last entry when it is older than that entry, after it otherwise — and then
+ * the new last entry carries the next-rep stamp, the invariant `getIncrementalRemFromRem` falls
+ * back on. Never throws: a slot it cannot read changes nothing.
  * `raw` is what the slot holds now (2026-12-26: read by the caller, which puts it back if need be).
+ *
+ * (2026-12-28) Of every kind, not priority changes alone. A date moved in the Rems Table while Next was
+ * worked out was wiped from the history. And had RemNote answered the caller's own reading with nothing, all the
+ * reviews were: `history` was then the new entry alone, or empty for a reschedule that adds none.
  */
-function keepPriorityChangesWrittenMeanwhile(
+function keepWhatWasWrittenMeanwhile(
   remId: string,
   raw: string | undefined,
   history: IncrementalRep[],
@@ -302,28 +307,31 @@ function keepPriorityChangesWrittenMeanwhile(
 ): IncrementalRep[] {
   try {
     const parsed = raw ? tryParseJson(raw) : null;
-    if (!Array.isArray(parsed)) return history;
+    if (!Array.isArray(parsed)) {
+      // (2026-12-28) A text that is no history is not written over either: it goes into the note of the new entry.
+      const text = String(raw ?? '').trim();
+      const newest = history[history.length - 1];
+      if (!text || !newest) return history;
+      const notes = [newest.notes, `The history that stood here could not be read. Its text: ${text}`].filter(Boolean).join('\n');
+      return [...history.slice(0, -1), { ...newest, notes }];
+    }
     const known = new Set(history.map((e) => `${e?.eventType ?? ''}|${e?.date}`));
     const readNewest = history
       .slice(0, -1)
       .reduce((max, e) => (typeof e?.date === 'number' && e.date > max ? e.date : max), -Infinity);
     const meanwhile = (parsed as IncrementalRep[]).filter(
-      (e) =>
-        e?.eventType === 'priorityChange' &&
-        typeof e.date === 'number' &&
-        e.date > readNewest &&
-        !known.has(`priorityChange|${e.date}`)
+      (e) => typeof e?.date === 'number' && e.date > readNewest && !known.has(`${e.eventType ?? ''}|${e.date}`)
     );
     if (meanwhile.length === 0) return history;
-    const last = history[history.length - 1];
-    const before = meanwhile.filter((e) => e.date <= last.date);
-    const after = meanwhile.filter((e) => e.date > last.date);
-    const merged = [...history.slice(0, -1), ...before, last, ...after];
+    const last = history[history.length - 1] as IncrementalRep | undefined;
+    const before = meanwhile.filter((e) => !!last && e.date <= last.date);
+    const after = meanwhile.filter((e) => !last || e.date > last.date);
+    const merged = [...history.slice(0, -1), ...before, ...(last ? [last] : []), ...after];
     if (after.length > 0) {
       merged[merged.length - 1] = { ...merged[merged.length - 1], nextRepMs: newNextRepDate };
     }
     console.log(
-      `[updateSRSDataForRem] kept ${meanwhile.length} priority change(s) recorded while the review was computed`,
+      `[updateSRSDataForRem] kept ${meanwhile.length} history entries written while this one was worked out`,
       remId
     );
     return merged;
@@ -386,16 +394,28 @@ export async function updateSRSDataForRem(
   // caller adds to the history it read; the Repetition History popup's deletions are written
   // by its own `persist`, not here, so nothing deleted on purpose comes back.)
   // (2026-12-26) The date is read with it: both are put back when one of the writes below fails.
-  const [historyBefore, dateBefore] = await Promise.all([
-    rem.getPowerupProperty(powerupCode, repHistorySlotCode).catch(() => undefined),
-    rem.getPowerupPropertyAsRichText(powerupCode, nextRepDateSlotCode).catch(() => undefined),
-  ]);
-  if (stampedHistory.length > 0) {
-    stampedHistory = keepPriorityChangesWrittenMeanwhile(rem._id, historyBefore, stampedHistory, newNextRepDate);
-  }
+  // (2026-12-28) And over what cannot be read nothing is written: with one write refused there was nothing to put
+  // back, and the review stood in the history, or the date had moved, while the notice said "not saved".
+  const before = await untilAnswered(
+    'what stands in the slots',
+    () =>
+      Promise.all([
+        rem.getPowerupProperty(powerupCode, repHistorySlotCode),
+        rem.getPowerupPropertyAsRichText(powerupCode, nextRepDateSlotCode),
+      ]),
+    { tries: 2 }
+  ).catch((error) => {
+    console.error('[updateSRSDataForRem] could not read what stands there — review NOT saved', remId, error);
+    return null;
+  });
+  if (!before) return null;
+  const [historyBefore, dateBefore] = before;
+  stampedHistory = keepWhatWasWrittenMeanwhile(rem._id, historyBefore, stampedHistory, newNextRepDate);
 
   // Set flag to indicate plugin is making the update (prevents manual date reset detection)
-  await plugin.storage.setSession('plugin_updating_srs_data', true);
+  const updating = (on: boolean) =>
+    plugin.storage.setSession('plugin_updating_srs_data', on).catch(() => undefined); // FORK (2026-12-28): no reason to fail
+  await updating(true);
 
   // FORK (2026-12-26): both in one go, and both or neither. Upstream writes the date and then the history.
   // When the second was refused, or this frame went with the queue between the two, the next date had moved
@@ -407,13 +427,14 @@ export async function updateSRSDataForRem(
   ]);
   if (dateWrite.status === 'rejected' || historyWrite.status === 'rejected') {
     console.error('[updateSRSDataForRem] RemNote refused a write — review NOT saved', remId, dateWrite, historyWrite);
+    // (2026-12-28) "Nothing" is put back as well, for a Rem's first review.
     const putBack = (slot: string, value: Parameters<PluginRem['setPowerupProperty']>[2]) =>
-      rem.setPowerupProperty(powerupCode, slot, value).catch((error) =>
+      untilAnswered(`putting back ${slot}`, () => rem.setPowerupProperty(powerupCode, slot, value), { tries: 3 }).catch((error) =>
         console.error('[updateSRSDataForRem] could not put back', slot, remId, error)
       );
-    if (dateWrite.status === 'fulfilled' && dateBefore) await putBack(nextRepDateSlotCode, dateBefore);
-    if (historyWrite.status === 'fulfilled' && historyBefore) await putBack(repHistorySlotCode, [historyBefore]);
-    await plugin.storage.setSession('plugin_updating_srs_data', false);
+    if (dateWrite.status === 'fulfilled') await putBack(nextRepDateSlotCode, dateBefore ?? []);
+    if (historyWrite.status === 'fulfilled') await putBack(repHistorySlotCode, historyBefore ? [historyBefore] : []);
+    await updating(false);
     return null;
   }
 
@@ -427,10 +448,8 @@ export async function updateSRSDataForRem(
   // so after one Open-Editor review, hand-editing an IncRem's date chip silently
   // stopped recording a manualDateReset entry. Readers can now expire it themselves
   // instead of trusting a timer that may never run.
-  await plugin.storage.setSession('plugin_updating_srs_data_at', Date.now());
-  setTimeout(async () => {
-    await plugin.storage.setSession('plugin_updating_srs_data', false);
-  }, 3000);
+  await plugin.storage.setSession('plugin_updating_srs_data_at', Date.now()).catch(() => undefined); // FORK (2026-12-28): it is saved
+  setTimeout(() => void updating(false), 3000);
 
   return stampedHistory;
 }

@@ -26,7 +26,7 @@ const note = 'pending-review-note-item';
 const refusal = () => new Error('Plugin Error: refused');
 
 /** One item, due today, with one review and a note typed on it. A call takes `callMs`. */
-function itemWorld(refuse: string[] = [], callMs = 0) {
+function itemWorld(refuse: string[] = [], callMs = 0, hooks: { read?: (how: 'text' | 'rich', slot: string) => unknown } = {}) {
   const { session, storage } = sessionStore();
   session.set(note, 'typed');
   const slots: Record<string, any> = {
@@ -49,8 +49,9 @@ function itemWorld(refuse: string[] = [], callMs = 0) {
   const item: any = {
     _id: 'item', parent: null, text: ['item'],
     hasPowerup: async () => true, getSources: async () => [], getTagRems: async () => [], getChildrenRem: async () => [],
-    getPowerupPropertyAsRichText: async (_c: string, s: string) => slots[s] ?? [],
-    getPowerupProperty: async (_c: string, s: string) => slots[s]?.[0] ?? '',
+    // What `hooks.read` answers in their place: '' for nothing; or it throws.
+    getPowerupPropertyAsRichText: async (_c: string, s: string) => hooks.read?.('rich', s) ?? slots[s] ?? [],
+    getPowerupProperty: async (_c: string, s: string) => hooks.read?.('text', s) ?? slots[s]?.[0] ?? '',
     setPowerupProperty: (_c: string, s: string, v: any) => send(() => {
       if (refuse.includes(s)) throw refusal();
       slots[s] = v;
@@ -118,6 +119,100 @@ describe('a review', () => {
     };
     await assert.rejects(runReviewJob(w.plugin, job, new Map()));
     assert.equal(w.session.get(note), 'typed');
+  });
+});
+
+/** The `n`-th to `m`-th of the calls that read this slot. */
+const calls = (how: 'text' | 'rich', slot: string, n: number, m: number, what: () => unknown) => {
+  let count = 0;
+  return { read: (h: 'text' | 'rich', s: string) => (h === how && s === slot && ++count >= n && count <= m ? what() : undefined) };
+};
+const refuseIt = () => { throw refusal(); };
+
+describe('a review, when what stands on the Rem cannot be read (2026-12-28)', () => {
+  it('leaves a Rem without a history as it was when its date is refused', async () => {
+    const w = itemWorld([nextRepDateSlotCode]);
+    w.slots[repHistorySlotCode] = [''];
+    assert.equal(await w.next(), false);
+    assert.deepEqual([w.slots[repHistorySlotCode], w.dateMoved()], [[], false]);
+  });
+
+  for (const [what, how, slot] of [['history', 'text', repHistorySlotCode], ['date', 'rich', nextRepDateSlotCode]] as const) {
+    it(`is not saved over a ${what} that is refused, and is when the second try is answered`, async () => {
+      const at = 3; // read twice while the review is worked out, and once more right before it is written
+      const always = itemWorld([], 0, calls(how, slot, at, 99, refuseIt));
+      assert.equal(await always.next(), false);
+      assert.deepEqual([always.reviews(), always.dateMoved(), always.state().said], [1, false, ['Not saved']]);
+      const once = itemWorld([], 0, calls(how, slot, at, at, refuseIt));
+      assert.equal(await once.next(), true);
+      assert.deepEqual([once.reviews(), once.dateMoved()], [2, true]);
+    });
+  }
+
+  it('is said, from the keyboard as well, when the reading is refused before it, and keeps its note', async () => {
+    const w = itemWorld([], 0, calls('text', repHistorySlotCode, 2, 2, refuseIt));
+    assert.equal(await w.next(), false);
+    assert.deepEqual([w.reviews(), w.state().said, w.state().note], [1, ['Not saved'], 'typed']);
+  });
+
+  it('is saved, and not called “not saved”, when only a mark for the plugin itself is refused', async () => {
+    const w = itemWorld();
+    const set = w.plugin.storage.setSession;
+    w.plugin.storage.setSession = async (k: string, v: any) => (/^plugin_/.test(k) ? Promise.reject(refusal()) : set(k, v));
+    assert.equal(await w.next(), true);
+    assert.deepEqual(w.state(), { reviews: 2, dateMoved: true, moved: 1, note: null, said: [] });
+  });
+
+  it('keeps every review when RemNote answered its reading of the history with nothing', async () => {
+    const five = [9, 8, 7, 6, 5].map((d) => ({ date: Date.now() - d * DAY, scheduled: Date.now() - d * DAY, interval: 1 }));
+    const w = itemWorld([], 0, calls('text', repHistorySlotCode, 1, 2, () => ''));
+    w.slots[repHistorySlotCode] = [JSON.stringify(five)];
+    assert.equal(await w.next(), true);
+    assert.equal(w.reviews(), 6);
+  });
+
+  it('does not write over a history that is damaged text: it goes into the note of the new entry', async () => {
+    const w = itemWorld();
+    w.slots[repHistorySlotCode] = ['[{"date":1000,"sched'];
+    assert.equal(await w.next(), true);
+    const [entry, ...others] = JSON.parse(w.slots[repHistorySlotCode][0]);
+    assert.deepEqual([others, entry.notes.includes('[{"date":1000,"sched'), entry.notes.startsWith('typed')], [[], true, true]);
+  });
+
+  it('keeps a date that the Rems Table moved while it was worked out', async () => {
+    const w = itemWorld();
+    const before = JSON.parse(w.slots[repHistorySlotCode][0]);
+    const moved = { date: Date.now() - 50, scheduled: Date.now(), interval: 3, eventType: 'rescheduledInEditor' };
+    w.slots[repHistorySlotCode] = [JSON.stringify([...before, moved])];
+    await updateSRSDataForRem(w.plugin, 'item', Date.now() + 5 * DAY, [...before, { date: Date.now(), scheduled: Date.now(), interval: 5 }] as any);
+    assert.deepEqual(JSON.parse(w.slots[repHistorySlotCode][0]).map((h: any) => h.eventType ?? 'review'), ['review', 'rescheduledInEditor', 'review']);
+  });
+});
+
+describe('a Reschedule (2026-12-28)', () => {
+  const job = (over: Partial<ReviewJob>): ReviewJob =>
+    ({ id: 'j', remId: 'item', confirmedAt: Date.now(), kind: 'reschedule', intervalDays: 5, context: 'editor', reviewTimeSeconds: null, ...over }) as ReviewJob;
+
+  it('whose date is refused leaves the priority as it was', async () => {
+    const w = itemWorld([nextRepDateSlotCode]);
+    await assert.rejects(runReviewJob(w.plugin, job({ newPriority: 60 } as any), new Map()));
+    assert.deepEqual([w.slots[prioritySlotCode], w.dateMoved()], [['20'], false]);
+  });
+
+  it('that names no priority leaves the Rem’s own, and its entry carries that', async () => {
+    const w = itemWorld();
+    w.slots[prioritySlotCode] = ['40'];
+    const cache = new Map<string, any>();
+    await runReviewJob(w.plugin, job({ keepsInterval: true } as any), cache);
+    const entry = JSON.parse(w.slots[repHistorySlotCode][0]).pop();
+    assert.deepEqual([w.slots[prioritySlotCode], entry.priority, entry.keepsInterval, cache.get('item').priority], [['40'], 40, true, 40]);
+  });
+
+  it('that names one writes it, once the date stands', async () => {
+    const w = itemWorld();
+    await runReviewJob(w.plugin, job({ newPriority: 60 } as any), new Map());
+    const entry = JSON.parse(w.slots[repHistorySlotCode][0]).pop();
+    assert.deepEqual([w.slots[prioritySlotCode], entry.priority, entry.keepsInterval], [['60'], 60, undefined]);
   });
 });
 
@@ -195,6 +290,49 @@ describe('the history of a Rem that was dismissed', () => {
     const w = dismissedWorld({ raw: broken });
     await initIncrementalRem(w.plugin, w.rem);
     assert.equal(w.values.get(`${dismissedPowerupCode}/${dismissedHistorySlotCode}`)?.[0], broken);
+  });
+
+  it('stays also when RemNote answers the reading of it with nothing (2026-12-28)', async () => {
+    const w = dismissedWorld({});
+    const get = w.rem.getPowerupProperty;
+    w.rem.getPowerupProperty = async (c: string, s: string) => (c === dismissedPowerupCode && s === dismissedHistorySlotCode ? '' : get(c, s));
+    await initIncrementalRem(w.plugin, w.rem);
+    assert.equal(w.kept(), 3);
+  });
+
+  it('that cannot be read is not written over by the next dismissal: its text goes into the note of that (2026-12-28)', async () => {
+    const broken = '[{"date":1000000000,"sched';
+    const w = dismissedWorld({ raw: broken, tagged: true });
+    await transferToDismissed(w.plugin, w.rem, HISTORY as any);
+    const kept = JSON.parse(w.values.get(`${dismissedPowerupCode}/${dismissedHistorySlotCode}`)![0]);
+    assert.deepEqual([kept.length, kept[3].eventType, kept[3].notes.includes(broken)], [4, 'dismissed', true]);
+  });
+
+  it('is what stands on the Rem, also where the caller read less of it (2026-12-28)', async () => {
+    const w = dismissedWorld({ tagged: true });
+    w.tags.delete(dismissedPowerupCode);
+    w.values.clear();
+    w.values.set(`${powerupCode}/${repHistorySlotCode}`, [JSON.stringify(HISTORY)]);
+    const press = { date: Date.now(), scheduled: 1, eventType: 'rep' };
+    await transferToDismissed(w.plugin, w.rem, [press] as any); // RemNote had answered with nothing
+    assert.deepEqual(w.dates(`${dismissedPowerupCode}/${dismissedHistorySlotCode}`).slice(0, 4), [1e9, 2e9, 3e9, press.date]);
+  });
+
+  it('holds a sitting once, also when Dismiss is pressed again because the tag could not be taken off (2026-12-28)', async () => {
+    const w = dismissedWorld({ tagged: true });
+    const press = () => transferToDismissed(w.plugin, w.rem, [...HISTORY, { date: Date.now(), scheduled: 1, eventType: 'rep' }] as any);
+    await press();
+    await pause(20);
+    await press();
+    const kinds = JSON.parse(w.values.get(`${dismissedPowerupCode}/${dismissedHistorySlotCode}`)![0]).map((h: any) => h.eventType ?? 'review');
+    assert.deepEqual(kinds, ['review', 'review', 'review', 'rep', 'dismissed']);
+  });
+
+  it('that RemNote does not take leaves no empty Dismissed tag behind (2026-12-28)', async () => {
+    const w = dismissedWorld({ tagged: true, refuse: dismissedHistorySlotCode });
+    w.tags.delete(dismissedPowerupCode);
+    await assert.rejects(transferToDismissed(w.plugin, w.rem, HISTORY as any));
+    assert.deepEqual([...w.tags], [powerupCode]);
   });
 
   it('is there once after a Dismiss that failed half-way and was pressed again', async () => {

@@ -2,6 +2,7 @@ import { RNPlugin } from '@remnote/plugin-sdk';
 import { NOTICE_FLOAT, noticesKey } from './consts';
 import { MessageDialog } from './message_dialog';
 import { MEDIA_BRIDGE_URL } from './bridge/media_bridge_url';
+import { trackAgain } from './track'; // FORK (2026-12-28)
 
 /**
  * Notices: the report of work that ran in the background (a Read Aloud job, a review
@@ -104,9 +105,11 @@ export async function answerNotice(plugin: RNPlugin, notice: Notice, answer: str
 export function registerNoticeHost(plugin: RNPlugin) {
   let floatId: string | undefined;
   let busy = Promise.resolve();
-  plugin.track(async (rp) => {
+  // FORK (2026-12-28): run again when RemNote refuses the list, or to open the card. Upstream's host was deaf after
+  // one refused read, and then no notice came up any more, "Not saved" included.
+  trackAgain(plugin, 'the notices', async (rp) => {
     const list = (await rp.storage.getSession<Notice[]>(noticesKey)) || [];
-    busy = busy.then(async () => {
+    const turn = busy.then(async () => {
       const open = !!floatId && (await plugin.window.isFloatingWidgetOpen(floatId).catch(() => false));
       if (list.length && !open) {
         floatId = await plugin.window.openFloatingWidget(NOTICE_FLOAT, NOTICE_POSITION, undefined, false);
@@ -114,8 +117,9 @@ export function registerNoticeHost(plugin: RNPlugin) {
         await plugin.window.closeFloatingWidget(floatId).catch(() => {});
         floatId = undefined;
       }
-    }).catch((err) => console.warn('[Notice] could not open or close the card', err));
-    await busy;
+    });
+    busy = turn.catch(() => undefined);
+    await turn;
   });
 }
 
@@ -124,10 +128,23 @@ export function registerNoticeHost(plugin: RNPlugin) {
  * one toast of a plugin every ten seconds and drops the others, and this one must not be missed.
  */
 export async function sayNotSaved(plugin: RNPlugin, message: string, error?: unknown): Promise<void> {
-  await showNotice(plugin, {
+  await showNoticeSurely(plugin, {
     title: 'Not saved',
     message,
     detail: error === undefined ? undefined : error instanceof Error ? error.message : String(error),
     tone: 'error',
-  }).catch((e) => console.error('[Notice] could not say', message, e));
+  });
+}
+
+/** FORK (2026-12-28): `showNotice`, tried again: what refused the save may well refuse this too. Never throws. */
+export async function showNoticeSurely(plugin: RNPlugin, dialog: Parameters<typeof showNotice>[1]): Promise<void> {
+  for (let left = 3; ; left--) {
+    try {
+      return await showNotice(plugin, dialog);
+    } catch (e) {
+      console.error('[Notice] could not say', dialog.message, e);
+      if (left <= 1) return;
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+  }
 }
