@@ -27,11 +27,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
-import { BuiltInPowerupCodes, RNPlugin, usePlugin } from '@remnote/plugin-sdk';
-import { firstAddedSlotCode, powerupCode, rotationSlotCode, rotationWeekendId } from '../lib/consts';
+import { BuiltInPowerupCodes, RNPlugin, usePlugin, useTrackerPlugin } from '@remnote/plugin-sdk';
+import { failedReviewJobsKey, firstAddedSlotCode, powerupCode, rotationSlotCode, rotationWeekendId } from '../lib/consts';
 import { useIESetting } from '../lib/settings';
 import { updateIncrementalRemCache } from '../lib/incremental_rem/cache';
 import { enqueueReviewJob, newReviewJobId } from '../lib/incremental_rem/review_jobs';
+import { getIncrementalRemFromRem, setIncRemPriority } from '../lib/incremental_rem';
+import { sayNotSaved } from '../lib/notice';
+import { untilAnswered } from '../lib/track';
 import { repCountsForScheduling } from '../lib/incremental_rem/types';
 import {
   describeRotation,
@@ -92,6 +95,9 @@ function ymdToMs(value: unknown): number | null {
   return Number.isNaN(ms) ? null : ms;
 }
 const startOfToday = () => dayjs().startOf('day').valueOf();
+/** What a date field takes: while a year is typed it hands over 0002, 0020, 0202, and Enter saved 1902. */
+const EARLIEST_DAY = new Date(2000, 0, 1).getTime();
+const latestDay = () => dayjs().startOf('day').add(100, 'year').valueOf();
 /** For the date editors: the day picked, to the day however far off, and in the past too. */
 const exactDaysText = (ms: number) => {
   const days = calendarDaysUntil(ms);
@@ -112,12 +118,15 @@ async function dailyDocDay(plugin: RNPlugin, docId: string): Promise<number | nu
   return ymdToMs(date);
 }
 
-/** The First Added property of an Incremental Rem as a day, or null when it is empty or unreadable. */
+/**
+ * The First Added property of an Incremental Rem as a day; null when it is empty, or names no day. Undefined when
+ * RemNote refused a call (2026-12-28): called empty, the row offered to write another day over it.
+ */
 async function readFirstAdded(
   plugin: RNPlugin,
   remId: string,
   days: Map<string, Promise<number | null>>
-): Promise<number | null> {
+): Promise<number | null | undefined> {
   try {
     const rem = await plugin.rem.findOne(remId);
     if (!rem) return null;
@@ -129,12 +138,13 @@ async function readFirstAdded(
     // Many Rems share a day (an import, a busy evening): each Daily Document is read once.
     let day = days.get(ref._id);
     if (!day) {
-      day = dailyDocDay(plugin, ref._id).catch(() => null);
+      day = dailyDocDay(plugin, ref._id);
       days.set(ref._id, day);
+      day.catch(() => days.delete(ref._id)); // asked again by the next Rem of that day
     }
     return await day;
   } catch {
-    return null;
+    return undefined;
   }
 }
 
@@ -165,6 +175,33 @@ export function useIncRemProperties(incRems: IncRemWithDetails[]) {
     []
   );
 
+  // (2026-12-28) A next date is handed over as a job and shown at once. When the job fails (RemNote refuses it, or the
+  // Rem was dismissed on another device) a notice says so, and its date goes off the row again: it stood there as
+  // saved, and the same day could not be picked a second time.
+  const lastJob = useRef(new Map<string, string>()); // remId -> the last job handed over
+  const failedJobs = useTrackerPlugin(
+    (rp) =>
+      untilAnswered('the failed jobs', async () =>
+        (await rp.storage.getSession<{ id: string; remId: string }[]>(failedReviewJobsKey)) ?? []
+      ),
+    []
+  );
+  useEffect(() => {
+    const gone = (failedJobs ?? []).filter((job) => lastJob.current.get(job.remId) === job.id);
+    if (gone.length === 0) return;
+    gone.forEach((job) => lastJob.current.delete(job.remId));
+    setPatches((prev) => {
+      const next = { ...prev };
+      for (const { remId } of gone) {
+        if (!next[remId]) continue;
+        const { nextRepDate: _notSaved, ...rest } = next[remId];
+        if (Object.keys(rest).length > 0) next[remId] = rest;
+        else delete next[remId];
+      }
+      return next;
+    });
+  }, [failedJobs]);
+
   // First Added is not in the cache: read it for every Rem new to this table, in one go — the
   // rows sorted by it then move once, when it is all there. Until then a row shows upstream's
   // "Created" date.
@@ -173,14 +210,26 @@ export function useIncRemProperties(incRems: IncRemWithDetails[]) {
     if (missing.length === 0) return;
     missing.forEach((id) => requested.current.add(id));
     void (async () => {
-      const found: Record<string, number | null> = {};
-      for (let i = 0; i < missing.length; i += 100) {
-        const chunk = missing.slice(i, i + 100);
-        const values = await Promise.all(chunk.map((id) => readFirstAdded(plugin, id, dailyDocs.current)));
-        chunk.forEach((id, k) => (found[id] = values[k]));
-        if (!mounted.current) return;
+      let toRead = missing;
+      // What RemNote refused is asked again, a few times. Until it answers the row says that it does not know.
+      for (let round = 0; toRead.length > 0 && round < 5; round++) {
+        if (round > 0) await new Promise((resolve) => setTimeout(resolve, 1000 * round));
+        const found: Record<string, number | null> = {};
+        const unread: string[] = [];
+        for (let i = 0; i < toRead.length; i += 100) {
+          const chunk = toRead.slice(i, i + 100);
+          const values = await Promise.all(chunk.map((id) => readFirstAdded(plugin, id, dailyDocs.current)));
+          chunk.forEach((id, k) => {
+            const value = values[k];
+            if (value === undefined) unread.push(id);
+            else found[id] = value;
+          });
+          if (!mounted.current) return;
+        }
+        setFirstAdded((prev) => ({ ...found, ...prev }));
+        toRead = unread;
       }
-      setFirstAdded((prev) => ({ ...found, ...prev }));
+      toRead.forEach((id) => requested.current.delete(id)); // the next list asks for them once more
     })();
   }, [incRems, plugin]);
 
@@ -228,6 +277,7 @@ export function useIncRemProperties(incRems: IncRemWithDetails[]) {
           reviewCount,
           lastReviewDate,
           firstAdded: added,
+          firstAddedUnread: firstAdded[r.remId] === undefined,
           createdAt: added ?? r.createdAt,
         } as IncRemWithDetails;
       }),
@@ -248,6 +298,12 @@ export function useIncRemProperties(incRems: IncRemWithDetails[]) {
     []
   );
   const close = useCallback(() => setEditing(null), []);
+  /** (2026-12-28) After a save: closes the editor that saved, not another one opened meanwhile, with what was typed there. */
+  const closeOwn = useCallback(
+    (remId: string, field: IncRemProperty) =>
+      setEditing((cur) => (cur && cur.remId === remId && cur.field === field ? null : cur)),
+    []
+  );
 
   /**
    * Writes the Rotation property. No rotation (an empty text, "none", …) is written as
@@ -261,7 +317,10 @@ export function useIncRemProperties(incRems: IncRemWithDetails[]) {
       const rem = await plugin.rem.findOne(remId);
       if (!rem || !(await rem.hasPowerup(powerupCode))) throw new Error('not an Incremental Rem');
       await rem.setPowerupProperty(powerupCode, rotationSlotCode, [value]);
-      await updateIncrementalRemCache(plugin, { remId, rotation: value });
+      // (2026-12-28) It is saved. That the plugin's list could not be written is mended by the next pass over it.
+      await updateIncrementalRemCache(plugin, { remId, rotation: value }).catch((error) =>
+        console.warn('[IncRemTable] the Rotation is saved; the list could not be written', remId, error)
+      );
       return true;
     } catch (error) {
       console.error('[IncRemTable] the Rotation could not be saved', remId, error);
@@ -272,8 +331,12 @@ export function useIncRemProperties(incRems: IncRemWithDetails[]) {
     }
   };
 
-  /** Moves the next review to `day` (today or later), as Reschedule in the editor does. */
-  const saveNextDate = async (remId: string, day: number, priority: number): Promise<boolean> => {
+  /**
+   * Moves the next review to `day` (today or later), as Reschedule in the editor does, but as a one-off (2026-12-28):
+   * the intervals go on from the one the item was on, as after a day picked in the queue. An item on 60 days that was
+   * pulled forward to be read today used to come back two days later.
+   */
+  const saveNextDate = async (remId: string, day: number): Promise<boolean> => {
     const intervalDays = calendarDaysUntil(day);
     if (intervalDays < 0) {
       await plugin.app.toast('Pick today or a later day.');
@@ -283,13 +346,15 @@ export function useIncRemProperties(incRems: IncRemWithDetails[]) {
     setPatch(remId, { nextRepDate: dayjs(day).startOf('day').valueOf() });
     try {
       // Upstream's Reschedule job (the tracker writes it): a "rescheduledInEditor" entry, the
-      // date, the cache. The priority is the Rem's own, so it is left as it is.
+      // date, the cache. No priority is sent: the row may hold an old one, and that was written.
+      const id = newReviewJobId(remId);
+      lastJob.current.set(remId, id);
       await enqueueReviewJob(plugin, {
-        id: newReviewJobId(remId),
+        id,
         kind: 'reschedule',
         remId,
         intervalDays,
-        newPriority: priority,
+        keepsInterval: true,
         context: 'editor',
         reviewTimeSeconds: null,
         confirmedAt: Date.now(),
@@ -321,7 +386,38 @@ export function useIncRemProperties(incRems: IncRemWithDetails[]) {
     }
   };
 
-  return { rows, weekend, editing, toggle, close, saveRotation, saveNextDate, saveFirstAdded };
+  return { rows, weekend, editing, toggle, close, closeOwn, saveRotation, saveNextDate, saveFirstAdded };
+}
+
+/**
+ * (2026-12-28) A priority changed on a row, for both tables. False when it was not saved, and that has been said.
+ * Upstream's own handlers said nothing: the number typed came up on the row at the next load, over an unchanged Rem;
+ * and on a Rem dismissed on another device the write put the Incremental tag back, without its history or a date.
+ * `pending` keeps the number on the row until the plugin's list has it.
+ */
+export async function savePriorityFromTable(
+  plugin: RNPlugin,
+  remId: string,
+  priority: number,
+  pending: Record<string, number>
+): Promise<boolean> {
+  try {
+    const rem = await plugin.rem.findOne(remId);
+    if (!rem || !(await rem.hasPowerup(powerupCode))) {
+      await sayNotSaved(plugin, 'This Rem is not incremental any more, so its priority was left as it is.');
+      return false;
+    }
+    pending[remId] = priority;
+    await setIncRemPriority(plugin, rem, priority, { event: 'editor' });
+    await getIncrementalRemFromRem(plugin, rem)
+      .then((fresh) => (fresh ? updateIncrementalRemCache(plugin, fresh) : undefined))
+      .catch((error) => console.warn('[IncRemTable] the priority is saved; the list could not be written', remId, error));
+    return true;
+  } catch (error) {
+    delete pending[remId];
+    await sayNotSaved(plugin, 'The new priority could not be saved. Please try again.', error);
+    return false;
+  }
 }
 
 export type IncRemProperties = ReturnType<typeof useIncRemProperties>;
@@ -557,7 +653,9 @@ export function IncRemFactsLine(props: {
       <FactButton
         active={editing === 'added'}
         title={
-          added
+          row.firstAddedUnread
+            ? 'First Added has not been read yet.'
+            : added
             ? `First Added: ${dayText(added)}${row.firstAdded === undefined ? ' (the date it was made incremental: First Added is empty)' : ''}. Click to change it.`
             : 'First Added is empty. Click to set it.'
         }
@@ -768,21 +866,23 @@ function DateEditor(props: {
   current: number | undefined;
   /** The day the input starts on. */
   initial: number | undefined;
-  min?: number;
-  max?: number;
+  /** What the property holds is not known (yet): nothing is written over it. */
+  unread?: boolean;
+  min: number;
+  max: number;
   saveTitle: string;
   describe: (day: number) => string;
   onSave: (day: number) => Promise<boolean>;
   onClose: () => void;
 }) {
-  const { label, current, initial, min, max, saveTitle, describe, onSave, onClose } = props;
+  const { label, current, initial, unread, min, max, saveTitle, describe, onSave, onClose } = props;
   const [value, setValue] = useState(initial !== undefined ? toYmd(initial) : '');
   const [busy, setBusy] = useState(false);
   const day = ymdToMs(value);
-  const outOfRange = day !== null && ((min !== undefined && day < min) || (max !== undefined && day > max));
+  const outOfRange = day !== null && (day < min || day > max);
   const unchanged = day !== null && current !== undefined && sameDay(day, current);
   const save = async () => {
-    if (busy || day === null || outOfRange) return;
+    if (busy || unread || day === null || outOfRange) return;
     if (unchanged) return onClose();
     setBusy(true);
     const ok = await onSave(day);
@@ -796,16 +896,16 @@ function DateEditor(props: {
         type="date"
         value={value}
         autoFocus
-        min={min !== undefined ? toYmd(min) : undefined}
-        max={max !== undefined ? toYmd(max) : undefined}
+        min={toYmd(min)}
+        max={toYmd(max)}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={editorKeys(() => void save(), onClose)}
         style={inputStyle}
       />
       <span className="text-xs" style={{ color: outOfRange ? ERROR_COLOR : 'var(--rn-clr-content-tertiary)', flex: '1 1 auto' }}>
-        {day === null ? '' : outOfRange ? 'Out of range' : describe(day)}
+        {unread ? 'Not read yet — a moment' : day === null ? '' : outOfRange ? 'Out of range' : describe(day)}
       </span>
-      <EditorButton primary disabled={busy || day === null || outOfRange || unchanged} onClick={() => void save()} title={saveTitle}>
+      <EditorButton primary disabled={busy || unread || day === null || outOfRange || unchanged} onClick={() => void save()} title={saveTitle}>
         Save
       </EditorButton>
     </>
@@ -816,9 +916,10 @@ function DateEditor(props: {
 export function IncRemPropertyEditor(props: { row: IncRemWithDetails; field: IncRemProperty; p: IncRemProperties }) {
   const { row, field, p } = props;
   const today = startOfToday();
+  const close = () => p.closeOwn(row.remId, field);
   let body: React.ReactNode;
   if (field === 'rotation') {
-    body = <RotationEditor row={row} weekend={p.weekend} onSave={(text) => p.saveRotation(row.remId, text)} onClose={p.close} />;
+    body = <RotationEditor row={row} weekend={p.weekend} onSave={(text) => p.saveRotation(row.remId, text)} onClose={close} />;
   } else if (field === 'next') {
     body = (
       <DateEditor
@@ -826,23 +927,27 @@ export function IncRemPropertyEditor(props: { row: IncRemWithDetails; field: Inc
         current={row.nextRepDate}
         initial={row.nextRepDate >= today ? row.nextRepDate : today}
         min={today}
-        saveTitle="Move the next review to this day (Enter). It is recorded as a reschedule, as Ctrl+J in the editor does — not as a review."
+        max={latestDay()}
+        saveTitle="Move the next review to this day (Enter), once: the intervals go on as before. Recorded as a reschedule, not as a review."
         describe={(day) => `${dayText(day)} — ${exactDaysText(day)}`}
-        onSave={(day) => p.saveNextDate(row.remId, day, row.priority)}
-        onClose={p.close}
+        onSave={(day) => p.saveNextDate(row.remId, day)}
+        onClose={close}
       />
     );
   } else {
     body = (
       <DateEditor
+        key={row.firstAddedUnread ? 'unread' : 'read'} // the day comes up in the field once it is known
         label="➕ First Added"
         current={row.firstAdded}
-        initial={row.firstAdded ?? row.createdAt}
+        initial={row.firstAdded ?? (row.firstAddedUnread ? undefined : row.createdAt)}
+        unread={row.firstAddedUnread}
+        min={EARLIEST_DAY}
         max={today}
         saveTitle="Save First Added (Enter)."
         describe={(day) => `${dayText(day)} — ${exactDaysText(day)}`}
         onSave={(day) => p.saveFirstAdded(row.remId, day)}
-        onClose={p.close}
+        onClose={close}
       />
     );
   }

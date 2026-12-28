@@ -4,8 +4,8 @@ import { withSuperLightGuard } from '../components/SuperLightGuard';
 import React, { useState, useMemo, useRef } from 'react';
 import { allIncrementalRemKey, allCardPriorityInfoKey, powerupCode, prioritySlotCode } from '../lib/consts';
 import { IncrementalRem } from '../lib/incremental_rem';
-import { getIncrementalRemFromRem, setIncRemPriority } from '../lib/incremental_rem';
-import { updateIncrementalRemCache } from '../lib/incremental_rem/cache';
+import { getIncrementalRemFromRem } from '../lib/incremental_rem';
+import { savePriorityFromTable } from '../components/IncRemProperties'; // FORK (2026-12-28)
 import { CardPriorityInfo } from '../lib/card_priority';
 import { extractText, determineIncRemType, openIncRemForReview, getTotalTimeSpent, getTopLevelDocument, getBreadcrumbText } from '../lib/incRemHelpers';
 import { safeRemTextToString } from '../lib/pdfUtils';
@@ -139,6 +139,9 @@ export function IncRemMainView() {
   // background instead of swapping the list for a "Loading..." placeholder.
   const hasLoadedOnceRef = useRef(false);
   const loadInFlightRef = useRef(false);
+  // FORK (2026-12-28): a list that came while the one before it was being loaded, loaded next. Upstream dropped it, and
+  // the table showed the old priorities and dates for as long as it was open.
+  const newerListRef = useRef<IncrementalRem[] | null>(null);
 
   // Container ref used to locate the rendered <svg> for export.
   const chartContainerRef = useRef<HTMLDivElement>(null);
@@ -197,7 +200,10 @@ export function IncRemMainView() {
   }, []);
 
   const loadIncRemDetails = async (incRems: IncrementalRem[]) => {
-    if (loadInFlightRef.current) return;
+    if (loadInFlightRef.current) {
+      newerListRef.current = incRems; // FORK (2026-12-28)
+      return;
+    }
     loadInFlightRef.current = true;
 
     // Only show the full "Loading..." placeholder on the first load. Cache-driven
@@ -270,6 +276,9 @@ export function IncRemMainView() {
     hasLoadedOnceRef.current = true;
     loadInFlightRef.current = false;
     if (isInitialLoad) setLoadingRems(false);
+    const newer = newerListRef.current; // FORK (2026-12-28)
+    newerListRef.current = null;
+    if (newer) void loadIncRemDetails(newer);
   };
 
   const handleRemClick = async (remId: string) => {
@@ -292,20 +301,8 @@ export function IncRemMainView() {
   };
 
   const handlePriorityChange = async (remId: string, newPriority: number) => {
-    const rem = await plugin.rem.findOne(remId);
-    if (!rem) return;
-
-    // Track the pending change BEFORE any async ops that trigger cache reloads
-    pendingPriorityChanges.current[remId] = newPriority;
-
-    // Persist to powerup property
-    await setIncRemPriority(plugin, rem, newPriority, { event: 'editor' });
-
-    // Update the cache
-    const incRemInfo = await getIncrementalRemFromRem(plugin, rem);
-    if (incRemInfo) {
-      await updateIncrementalRemCache(plugin, incRemInfo);
-    }
+    // FORK (2026-12-28): the save, and the word when there is none, for both tables (components/IncRemProperties.tsx).
+    if (!(await savePriorityFromTable(plugin, remId, newPriority, pendingPriorityChanges.current))) return;
 
     // Update local state so the UI re-renders immediately
     setIncRemsWithDetails((prev) =>

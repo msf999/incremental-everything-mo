@@ -29,6 +29,7 @@ export interface IncRemWithDetails extends IncrementalRem {
   // FORK (2026-11-24): set by useIncRemProperties — which also makes `lastReviewDate` the last
   // REVIEW and `createdAt` the First Added date when that is set.
   firstAdded?: number;
+  firstAddedUnread?: boolean; // FORK (2026-12-28): not known (yet), which is not "empty"
   reviewCount?: number;
   rotationRule?: RotationRule;
 }
@@ -383,9 +384,12 @@ export function IncRemTable({
     const trimmed = value.trim();
     if (!trimmed) return null;
 
-    // Plain integer N → N days ago from now
+    // Plain integer N → N days ago
+    // FORK (2026-12-28, reproduced live): that day's midnight, as First Added and the next dates are midnights.
+    // Upstream counted 24-hour days back from this moment: "1" showed the Rems added today, and "0" none.
     if (/^\d+$/.test(trimmed)) {
-      return Date.now() - Number(trimmed) * 86_400_000;
+      const today = new Date();
+      return new Date(today.getFullYear(), today.getMonth(), today.getDate() - Number(trimmed)).getTime();
     }
 
     // MM/DD/YYYY
@@ -416,18 +420,19 @@ export function IncRemTable({
     const cutoff = parseDateValue(value);
     if (cutoff === null) return true; // unparseable value — don't filter
     const t = ts ?? 0;
+    // FORK (2026-12-28): the next midnight, not 24 hours on: a day on which the clocks change has 23 or 25.
+    const dayAfter = (ms: number) => { const d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime(); };
     switch (op) {
-      case 'is': return t >= cutoff && t < cutoff + 86_400_000; // same day
+      case 'is': return t >= cutoff && t < dayAfter(cutoff); // same day
       case 'before': return t < cutoff;
-      case 'after': return t > cutoff + 86_399_999; // strictly after that day ends
-      case 'on-or-before': return t < cutoff + 86_400_000;
+      case 'after': return t >= dayAfter(cutoff); // strictly after that day ends
+      case 'on-or-before': return t < dayAfter(cutoff);
       case 'on-or-after': return t >= cutoff;
       case 'between': {
         const cutoff2 = parseDateValue(value2);
         if (cutoff2 === null) return t >= cutoff;
         const lo = Math.min(cutoff, cutoff2);
-        const hi = Math.max(cutoff, cutoff2) + 86_399_999;
-        return t >= lo && t <= hi;
+        return t >= lo && t < dayAfter(Math.max(cutoff, cutoff2));
       }
       default: return true;
     }
@@ -435,6 +440,10 @@ export function IncRemTable({
 
   // Apply sorting criteria, preserving a stable random order for 'queueOrder'
   const randomOrderCache = useRef<Record<string, number>>({});
+  // FORK (2026-12-28): what each row was when the order was drawn. A priority or a date changed since moves the row;
+  // upstream kept the first order whatever was changed in the table.
+  const orderDrawnFor = useRef<Record<string, string>>({});
+  const orderedBy = (rem: IncRemWithDetails) => `${rem.priority}|${rem.nextRepDate}`;
 
   // Clear random cache if we change sort type away from queueOrder
   useEffect(() => {
@@ -470,7 +479,7 @@ export function IncRemTable({
 
       // 2. Apply randomness swaps once, caching the resulting order via a mapped index
       const cacheNeedsInit = Object.keys(randomOrderCache.current).length === 0 ||
-        filtered.some(r => randomOrderCache.current[r.remId] === undefined);
+        filtered.some(r => randomOrderCache.current[r.remId] === undefined || orderDrawnFor.current[r.remId] !== orderedBy(r));
 
       if (cacheNeedsInit) {
         // Build new random order
@@ -485,8 +494,10 @@ export function IncRemTable({
 
         // Save the resulting indices to the cache
         randomOrderCache.current = {};
+        orderDrawnFor.current = {};
         orderArr.forEach((rem, idx) => {
           randomOrderCache.current[rem.remId] = idx;
+          orderDrawnFor.current[rem.remId] = orderedBy(rem);
         });
       }
 
@@ -937,7 +948,7 @@ export function IncRemTable({
                     if (onPriorityChange) {
                       await onPriorityChange(remId, editingPriorityValueRef.current);
                     }
-                    setEditingPriorityRemId(null);
+                    setEditingPriorityRemId((open) => (open === remId ? null : open)); // FORK (2026-12-28): its own, not one opened since
                   }}
                   onPriorityCancel={() => setEditingPriorityRemId(null)}
                   // FORK (2026-11-24): the facts line (Rotation, First Added), the next date and
