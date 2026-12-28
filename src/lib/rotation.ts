@@ -261,6 +261,10 @@ function normalise(text: string): string {
     .normalize('NFKC')
     .toLowerCase()
     .replace(/[‐-―−]/g, '-')
+    // "second last friday", "second-to-last", "2nd last", "next to last": the one before the last. (2026-12-28)
+    // Before the commas and "&" go, or "2nd & last friday" is one of them; and "third last" is none the rules have.
+    .replace(/\b(?:second|2nd|next)[\s-]+(?:to[\s-]+)?(?:the\s+)?last\b/g, 'penultimate')
+    .replace(/\b(?:third|3rd|fourth|4th|fifth|5th)[\s-]+(?:to[\s-]+)?(?:the\s+)?last\b/g, 'nthlast')
     // A comma between digits can be three things, and only two of them are certain: digit
     // groups ("1,000 days") and a decimal comma in front of a unit ("1,5 weeks"). Anything
     // else — "1,15", "10,5" — is left a separator, and the text is then not understood
@@ -279,8 +283,6 @@ function normalise(text: string): string {
     .replace(/\bweek[\s-]?ends?(?:\s+days?)?\b/g, 'weekends')
     .replace(/(\d)\s+(st|nd|rd|th)\b/g, '$1$2')
     .replace(/([a-z])\s*-\s*([a-z])/g, '$1 to $2') // "mon-fri"
-    // "second last friday", "second-to-last", "2nd last", "next to last": the one before the last
-    .replace(/\b(?:second|2nd|next)\s+(?:to\s+)?(?:the\s+)?last\b/g, 'penultimate')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -376,6 +378,18 @@ function strictDurationDays(normalised: string): number | null {
   return days;
 }
 
+/**
+ * (2026-12-28) "3 days a week", "2 per week", "3/month", "a day a week": how OFTEN, not how long. Read as a length, "2 per
+ * week" was every two weeks. "a week and a day" is none of them: an "a" must follow the first number at once.
+ */
+const HOW_OFTEN = new RegExp(
+  `(?:\\d|\\b(?:an?|${Object.keys(NUMBER_WORDS).join('|')})\\b)\\s*(?:days?|weeks?|months?)?\\s*(?:/|\\bper\\b|\\ban?\\b)\\s*(?:day|week|fortnight|month|quarter|year)\\b`
+);
+/** One of them says the same as "once": "1 per week", "a day a week". */
+const ONCE_PER = /\b(?:1|one|an?)\s*(?:day)?\s*(?:\/|\bper\b|\ban?\b)\s*(day|week|fortnight|month|quarter|year)\b/g;
+/** (2026-12-28) "1y6m": the duration reader's "m" is minutes, and no rotation is meant in minutes. */
+const BARE_M = /\d\s*m\b/;
+
 function intervalRule(days: number, label: string, text: string): RotationRule {
   // A rotation is stored as a day, so anything finer than a day would be a lie about when the
   // item returns. Exactly 0 is allowed: "due today", i.e. always due (owner decision, 2026-08-14).
@@ -395,8 +409,11 @@ export function parseRotation(raw: string | undefined | null, options?: Rotation
   const text = (raw ?? '').trim();
   if (!text || /^(default|none|no|off|-)$/i.test(text)) return { kind: 'none' };
   const invalid: RotationRule = { kind: 'invalid', text };
-  const normalised = normalise(text);
+  const lower = text.normalize('NFKC').toLowerCase().replace(ONCE_PER, 'once a $1');
+  if (HOW_OFTEN.test(lower) || BARE_M.test(lower)) return invalid;
+  const normalised = normalise(lower);
   if (!normalised) return invalid;
+  if (normalised === 'always due') return intervalRule(0, 'always due', text); // as "0" is shown
 
   // "day" on its own, like "week", "month" and "year" on theirs. (The lexer keeps the word
   // for "last day", "day 15" and "every 2nd day", so it is answered here.)
@@ -536,6 +553,7 @@ function readCalendar(toks: Tok[], text: string): RotationRule | null {
           classCount = 2;
           i++;
         } else if (next?.t === 'wd') {
+          if (weekdays.length > 0 && !everyOther) return null; // (2026-12-28) "monday and every other friday"
           everyOther = true;
           i++;
         } else return null;
@@ -595,10 +613,15 @@ function readCalendar(toks: Tok[], text: string): RotationRule | null {
         const after = toks[j];
         if (after?.t === 'dayword') {
           // "last day", "first day": of the month. "every 2nd day": an interval.
-          if (run.length !== 1) return null;
           const n = run[0];
           const ofFollows = toks[j + 1]?.t === 'of'; // "every 15th day of the month"
-          if (n === 'last' || n === 1 || !every || ofFollows) {
+          if (run.length > 1) {
+            // (2026-12-28) "1st and last day of the month", "15th, last day of the month" (as such a rule is shown)
+            if (every && !ofFollows) return null;
+            const days = run.map(asMonthDay);
+            if (days.some((day) => day === null)) return null;
+            monthDays.push(...(days as (number | 'last')[]));
+          } else if (n === 'last' || n === 1 || !every || ofFollows) {
             const day = asMonthDay(n);
             if (day === null) return null;
             monthDays.push(day);
@@ -608,12 +631,23 @@ function readCalendar(toks: Tok[], text: string): RotationRule | null {
         } else if (after?.t === 'unit') {
           // "every second week", "every 3rd month"
           if (run.length !== 1 || typeof run[0] !== 'number') return null;
+          if (toks[j + 1]?.t === 'of') return null; // (2026-12-28) "first week of the month"
           setEvery(run[0] * after.mult, after.unit);
           i = j + 1;
         } else if (after?.t === 'wd' || after?.t === 'class') {
+          // (2026-12-28) A day named before this has a word of its own, or none: "first monday and last friday", "monday
+          // and every second friday". Both words were then taken for both days. Only the same word again, or another
+          // word for the same day, makes a list.
+          const sameWord = run.length === wdOrdinals.length && run.every((n) => wdOrdinals.includes(n as DayOrdinal));
+          const sameDay =
+            wdOrdinals.length > 0 &&
+            (after.t === 'wd'
+              ? weekdays.length === 1 && weekdays[0] === after.d
+              : !namedWeekday && classToks.every((c) => c.which === after.which));
+          if (weekdays.length > 0 && !sameWord && !sameDay) return null;
           for (const n of run) {
             if (typeof n === 'number' && (n < 1 || n > 5)) return null; // "15th monday"
-            wdOrdinals.push(n as DayOrdinal);
+            if (!wdOrdinals.includes(n as DayOrdinal)) wdOrdinals.push(n as DayOrdinal);
           }
           i = j;
         } else if (after?.t === 'month') {
@@ -678,6 +712,14 @@ function readCalendar(toks: Tok[], text: string): RotationRule | null {
           if (day === null || (typeof n === 'number' && !Number.isInteger(n))) return null;
           yearDates.push({ month: tok.m, day });
           i += 2;
+        } else if (yearDates.length > 0) {
+          // (2026-12-28) "15th of january, april and july", "1st and 15th of january and july": the days last named hold
+          // for it too (it was the 1st)
+          const lastNamed = yearDates[yearDates.length - 1].month;
+          for (const { day } of yearDates.filter((d) => d.month === lastNamed)) {
+            if (!yearDates.some((d) => d.month === tok.m && d.day === day)) yearDates.push({ month: tok.m, day });
+          }
+          i++;
         } else {
           if (!monthsFilter.includes(tok.m)) monthsFilter.push(tok.m);
           i++;
@@ -763,8 +805,15 @@ function readCalendar(toks: Tok[], text: string): RotationRule | null {
       // "every second tuesday": every other Tuesday. Only with "every", only for 2nd–5th, and
       // only when nothing says "of the month".
       if (every && !sawMonthWord && monthsFilter.length === 0 && !iv && typeof only === 'number' && only >= 2) {
+        // (2026-12-28) "every second weekday" as "every other weekday": it was every other WEEK, on all five
+        if (asClass && classToks.length === 1 && classToks[0].which === 'weekdays') {
+          return { kind: 'workdays', n: only, weekdays: sortWeekdays(weekdays) };
+        }
         return { kind: 'weekly', everyWeeks: only, weekdays: sortWeekdays(weekdays) };
       }
+      // (2026-12-28) "first weekend of the month" means its two days, and no rule here is that; it was read as the first
+      // weekend DAY, and "second weekend" as the first one's Sunday. "First weekend day" is one day, and stays.
+      if (classToks.some((c) => c.which === 'weekend') && !/week[\s-]?end[\s-]+days?\b/i.test(text)) return invalid;
       const specs: MonthDaySpec[] = wdOrdinals.map((ordinal) => ({
         on: 'weekday',
         ordinal,
@@ -820,6 +869,7 @@ function readCalendar(toks: Tok[], text: string): RotationRule | null {
   // --- dates of the year ------------------------------------------------------
   if (yearDates.length > 0 || monthsFilter.length > 0) {
     if (iv && !(iv.unit === 'month' && iv.n === 12)) return invalid;
+    if (yearDates.length > 0 && monthsFilter.length > 0) return invalid; // (2026-12-28) "march and 3 june": which day of March?
     const dates: { month: number; spec: MonthDaySpec }[] = [
       ...yearDates.map(({ month, day }) => ({ month, spec: { on: 'date', day } as MonthDaySpec })),
       // A month with no day: its first day.
@@ -1087,8 +1137,9 @@ export function describeRotation(rule: RotationRule, options?: RotationOptions):
     case 'intervalOn': {
       const span =
         rule.months > 0
-          ? rule.months === 1 ? 'once a month' : `every ${rule.months} months`
-          : rule.days === 1 ? 'once a day' : rule.days === 7 ? 'once a week' : rule.days === 14 ? 'once a fortnight' : rule.days % 7 === 0 ? `every ${rule.days / 7} weeks` : `every ${rule.days} days`;
+          // (2026-12-28) "once" with every length: typed back in without it, the words were another rule.
+          ? rule.months === 1 ? 'once a month' : `once every ${rule.months} months`
+          : rule.days === 1 ? 'once a day' : rule.days === 7 ? 'once a week' : rule.days === 14 ? 'once a fortnight' : rule.days % 7 === 0 ? `once every ${rule.days / 7} weeks` : `once every ${rule.days} days`;
       const set = weekdaySetText(rule.weekdays, classes);
       const on =
         set === 'weekdays' ? 'a weekday' : set === 'weekends' ? 'a weekend day' : orList(rule.weekdays.map((d) => WEEKDAY_NAMES[d]));
@@ -1153,9 +1204,9 @@ export function rotationPeriodDays(rule: RotationRule): number | null {
     case 'intervalOn':
       return rule.months > 0 ? rule.months * DAYS_PER_MONTH : rule.days;
     case 'monthly':
-      return (rule.everyMonths * DAYS_PER_MONTH) / Math.max(1, rule.days.length);
+      return (rule.everyMonths * DAYS_PER_MONTH) / Math.max(1, daysPerPeriod(rule)); // (2026-12-28) "first mon and tue" is two days
     case 'yearly':
-      return 365.25 / Math.max(1, rule.dates.length);
+      return 365.25 / Math.max(1, daysPerPeriod(rule));
   }
 }
 

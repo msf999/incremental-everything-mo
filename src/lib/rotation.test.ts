@@ -678,3 +678,77 @@ describe('the help for a Rotation that was not understood', () => {
     assert.ok(`Next (normal schedule): ${ROTATION_HELP_SHORT}`.length <= 120);
   });
 });
+
+describe('texts that were taken for another rule (2026-12-28, the second review)', () => {
+  const at = (y: number, m: number, d: number) => new Date(y, m - 1, d, 12).getTime();
+  const NOW = at(2026, 11, 18); // a Wednesday
+  /** The next dates of `text`, each reviewed on time. */
+  const series = (text: string, count: number) => {
+    const out: string[] = [];
+    let now = NOW;
+    let due: number | null = null;
+    for (let i = 0; i < count; i++) {
+      const next = nextRotationDate(parseRotation(text), now, due);
+      if (!next) return ['not understood'];
+      now = due = next.date;
+      out.push(new Date(now).toDateString().slice(0, 10));
+    }
+    return out;
+  };
+  const words = (text: string) => describeRotation(parseRotation(text));
+  const refused = (...texts: string[]) => {
+    for (const text of texts) assert.equal(parseRotation(text).kind, 'invalid', `${text}: ${words(text)}`);
+  };
+
+  it('how often is not how long', () => {
+    refused('2 per week', '2 a week', '2/week', '3 days a week', '3 per month', '3 a day', '10 days a month', '1 week a month', '1 month a year');
+    for (const text of ['1 per week', 'one a week', '1 day a week', 'a day a week']) assert.equal(words(text), 'every week', text);
+    assert.equal(words('1 day a week on monday'), 'every Mon');
+    assert.equal(words('a week and a day'), 'every 1 week 1 day');
+  });
+
+  it('“every second weekday” counts weekdays, as “every other weekday” does', () => {
+    for (const [text, same] of [['every second weekday', 'every other weekday'], ['every third weekday', 'every 3 weekdays'], ['every 4th working day', 'every 4 working days']])
+      assert.deepEqual(parseRotation(text), parseRotation(same), text);
+    assert.equal(words('second weekday of the month'), '2nd weekday of the month');
+    assert.equal(words('every second friday'), 'every 2 weeks on Fri');
+  });
+
+  it('a weekend of the month is two days, and no rule is that; a weekend day is one', () => {
+    refused('first weekend of the month', 'second weekend', 'last weekend of the month', 'first monday and first weekend');
+    assert.deepEqual(series('first weekend day of the month', 1), ['Sat Dec 05']);
+  });
+
+  it('a week of the month is not every n weeks', () => refused('first week of the month', 'second week of the month', 'first week of every month'));
+
+  it('one day with several months holds for each of them', () => {
+    for (const text of ['15th of january, april, july and october', '15 jan, apr, jul, oct'])
+      assert.deepEqual(series(text, 4), ['Fri Jan 15', 'Thu Apr 15', 'Thu Jul 15', 'Fri Oct 15'], text);
+    assert.equal(words('1st and 15th of january and july'), 'every 1 Jan, 15 Jan, 1 Jul, 15 Jul');
+    assert.equal(words('march and june'), 'every 1 Mar, 1 Jun');
+  });
+
+  it('two days with a word each are not both words for both days', () => {
+    refused('first monday and last friday', 'monday and every other friday', 'every monday and every second friday', 'monday and first friday');
+    assert.equal(words('first monday and first friday'), '1st Mon, Fri of the month');
+    assert.equal(words('first and third monday'), '1st Mon, 3rd Mon of the month');
+    assert.equal(words('every other monday and every other friday'), 'every 2 weeks on Mon, Fri');
+  });
+
+  it('“2nd & last” is two of them, “second last” one, and “third last” none', () => {
+    assert.equal(words('2nd & last friday'), '2nd Fri, last Fri of the month');
+    assert.equal(words('second-to-last friday'), '2nd-last Fri of the month');
+    refused('third last friday');
+  });
+
+  it('“1y6m” is not one year and six minutes', () => refused('1y6m', '1 year 6m', '2w 3m'));
+
+  it('the words a rule is shown in are that rule', () => {
+    for (const text of ['once every 3 weeks on tue or thu', 'once every 2 months on monday', '0', '1st and last day of the month', '15th, last day of the month', 'every 2 weekdays'])
+      assert.deepEqual(parseRotation(words(text)), parseRotation(text), `${text} is shown as “${words(text)}”`);
+  });
+
+  it('two days of one week of the month are two', () => {
+    assert.ok(rotationPeriodDays(parseRotation('first monday and tuesday'))! < 16);
+  });
+});
