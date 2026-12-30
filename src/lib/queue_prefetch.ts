@@ -15,7 +15,7 @@ import { urgentPriorityLimit } from './consts'; // FORK (Deviation 9)
 import { queueLeftAfterReviewKey, QueueLeftAfterReview, queueReviewedInSessionKey } from './consts'; // FORK (2026-11-14)
 import { queueSwapRequestKey, queueSlotSwapKey, incremReviewStartTimeKey, QueueSwapRequest, QueueSlotSwap } from './consts'; // FORK (Deviation 16)
 import { queueSlotOnScreenKey, QueueSlotOnScreen } from './consts'; // FORK (2026-12-23)
-import { asideAfter, orderForAnother } from './queue_swap'; // FORK (2026-12-23; 2026-12-30: the first)
+import { asideAfter, movesOnToHeld, orderForAnother } from './queue_swap'; // FORK (2026-12-23; 2026-12-30: the first two)
 import { queueRepeatSkippedKey } from './consts'; // FORK (2026-11-14)
 import { queueStaleSkippedKey, QueueStaleSkipped } from './consts'; // FORK (2026-12-07)
 import { currentSubQueueIdKey } from './consts'; // FORK (2026-12-26)
@@ -301,6 +301,8 @@ let latestSlim: SlimIncRem[] | null = null;
  * which is emptied when a queue is entered or left and outlives a plugin restart.
  */
 let setAside: RemId[] = [];
+/** FORK (2026-12-30): `roundEnd` of the same key, see asideAfter. */
+let roundEnd: RemId | null = null;
 /** FORK (2026-11-14): the rem of the last 'displayed' line in the queue's event record. */
 let lastDisplayedRecorded: RemId | null = null;
 /** A review mark older than this was not written just now (the first tracker run after a restart). */
@@ -1375,7 +1377,12 @@ export function registerPrefetchTrackers(plugin: ReactRNPlugin) {
     const slim = await rp.storage.getSession<SlimIncRem[]>(allIncrementalRemSlimKey);
     latestSlim = slim || null; // FORK (2026-11-15): what the other recounts count from
     if (!slim || !state.ready) return;
+    const before = state.stillDue;
     applyStillDue(plugin, countStillDue(slim, state.info?.subQueueId, state.scopeSet));
+    // FORK (2026-12-30, reproduced live): something has become due (made incremental in another window, synced in) and
+    // nothing is ready. A queue without flashcards on its last item has asked for the next one already and was told
+    // "nothing": it ended with this one counted and never shown.
+    if (state.info && state.stillDue > before && !hasPrefetchedCandidate(state.info)) scheduleQueuePrefetchRefill(plugin, state.info);
   });
   // (b) A review was recorded (updateReviewRemData and the offset picker write this mark).
   //     The rem joins the session's reviewed list, which this widget alone writes.
@@ -1440,7 +1447,9 @@ export function registerPrefetchTrackers(plugin: ReactRNPlugin) {
 
   // FORK (2026-12-23): what this visit has set aside, as stored with the answers below.
   track('the list of what was set aside', async (rp) => {
-    setAside = (await rp.storage.getSession<QueueSlotSwap | null>(queueSlotSwapKey))?.aside ?? [];
+    const swap = await rp.storage.getSession<QueueSlotSwap | null>(queueSlotSwapKey);
+    setAside = swap?.aside ?? [];
+    roundEnd = swap?.roundEnd ?? null;
   });
 
   // FORK (Deviation 16, 2026-10-10): Another. The widgets cannot reach this module, so they post a
@@ -1468,25 +1477,27 @@ export function registerPrefetchTrackers(plugin: ReactRNPlugin) {
     if (!state.info) return;
     const forGeneration = generation;
     const remId = req.currentRemId;
-    const next = await drawAnother(plugin, state.info, remId, until);
+    const drawn = await drawAnother(plugin, state.info, remId, until);
     // FORK (2026-12-26): the queue was left or entered anew meanwhile, or has moved on (RemNote's own →
     // within the ~0.3 s of the draw). What was drawn has no slot to be shown in: it stays where it was, and
     // nothing is set aside. Said, or the caller would hold the shortcuts for 6 s and then ask to try again.
     if (forGeneration !== generation || queueItemLoadedAt() !== loadedAt) {
       const now = await plugin.storage.getSession<QueueSlotSwap | null>(queueSlotSwapKey);
       await plugin.storage.setSession(queueSlotSwapKey, {
-        slots: now?.slots ?? {}, aside: now?.aside ?? [], nonce: req.nonce, showRemId: null, next: false, gone: true,
+        slots: now?.slots ?? {}, aside: now?.aside ?? [], roundEnd: now?.roundEnd ?? null, nonce: req.nonce, showRemId: null, next: false, gone: true,
       });
       return;
     }
-    // Nothing to put in this slot, but RemNote holds one more for its next slot: move on to it.
-    const moveOn = !next && !!state.pending && !state.seen.has(state.pending.remId);
+    // Nothing new to put in this slot, but RemNote holds one more for its next slot: move on to it.
+    const held = state.pending && !state.seen.has(state.pending.remId) ? state.pending.remId : null;
+    const moveOn = movesOnToHeld(held, drawn?.remId ?? null, setAside); // FORK (2026-12-30): also before what was set aside
+    const next = moveOn ? null : drawn;
 
     if (next || moveOn) {
       // The one on screen goes back into the list: still due, and no longer "shown".
       dropFromLists(remId);
       state.seen.delete(remId);
-      setAside = asideAfter(setAside, remId, next?.remId ?? null, state.info.mode === 'in-order');
+      ({ aside: setAside, roundEnd } = asideAfter(setAside, remId, moveOn ? held : next?.remId ?? null, state.info.mode === 'in-order', roundEnd));
       state.dueCount++;
     }
     if (next) {
@@ -1511,6 +1522,7 @@ export function registerPrefetchTrackers(plugin: ReactRNPlugin) {
       next: moveOn,
       slots: next ? { ...current?.slots, [slot]: next.remId } : current?.slots ?? {},
       aside: setAside,
+      roundEnd,
     });
     if (VERBOSE_QUEUE_INJECTION) {
       console.log(`🔄 another for ${remId} in slot ${slot}: ${next ? next.remId : moveOn ? 'the next slot' : 'nothing else due'}`);

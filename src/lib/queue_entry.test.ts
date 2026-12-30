@@ -180,7 +180,45 @@ describe('after one call that RemNote refused (2026-12-28)', () => {
     let result: any;
     w.mods.swap.requestAnotherIncRem(w.plugin, w.onScreen).then((r: any) => (result = r));
     await pass(9000);
-    assert.equal(result?.outcome, 'swapped');
+    assert.equal(result?.outcome, 'next'); // of the three RemNote holds the one not shown yet
+  });
+});
+
+describe('the last item of a queue without flashcards (2026-12-30)', () => {
+  // RemNote asks for what follows while the last item is still up, and is told “nothing”.
+  const onTheLastOne = async () => {
+    const later = { ...due('c', 30), next: 4_000_000_000_000 };
+    const w = await start({ items: [due('a', 10), due('b', 20), later], docs: { F: { ids: ['a', 'b', 'c'], scopeMs: 50 } } });
+    w.synced.set('randomness_kb', 0);
+    w.open('/flashcards/F', 'F', { cards: 0 });
+    await pass(30_000);
+    w.pop();
+    await pass(8000);
+    assert.equal(w.onScreen, 'b');
+    return w;
+  };
+  const finish = async (w: any) => { w.items.get(w.onScreen).next = 4_000_000_000_000; w.pop(); await pass(60_000); };
+
+  for (const how of ['Next', 'Another, then Next'])
+    it(`one that has become due meanwhile comes up after it (${how})`, async () => {
+      const w = await onTheLastOne();
+      w.items.get('c').next = 1_700_000_000_000; // made incremental in another window, or synced in
+      w.setCache();
+      w.emit('storage:' + w.sessionKeys.allIncrementalRemSlimKey);
+      await pass(3000);
+      if (how !== 'Next') { void w.mods.swap.requestAnotherIncRem(w.plugin, w.onScreen); await pass(3000); }
+      const before = w.onScreen;
+      await finish(w);
+      assert.deepEqual([before, w.onScreen], how === 'Next' ? ['b', 'c'] : ['c', 'b']);
+    });
+
+  it('with nothing more due, the queue ends, and is left alone', async () => {
+    const w = await onTheLastOne();
+    const from = w.log.length;
+    await finish(w);
+    await pass(10 * 60_000);
+    assert.equal(w.onScreen, undefined);
+    assert.equal(w.log.slice(from).filter((l: string) => /SCREEN finished/.test(l)).length, 1, 'RemNote’s finished screen, once');
   });
 });
 
@@ -253,10 +291,11 @@ describe('Another', () => {
   });
 
   // (2026-12-30, owner request: "using the priority settings and mixing we have established")
-  for (const [mixing, how] of [[0, 'nothing mixed'], [0.2, 'a fifth mixed']] as [number, string][]) {
+  for (const [mixing, how] of [[0, 'nothing mixed'], [0.2, 'a fifth mixed'], [1, 'all mixed']] as [number, string][]) {
     it(`goes down the priorities as the Sorting Criteria say (${how}), and brings none back before the last`, async () => {
       const ids = Array.from({ length: 12 }, (_, i) => `r${String(i).padStart(2, '0')}`);
-      const w = await start({ lag: 4, items: ids.map((id, i) => due(id, 10 + i)), docs: { D: { ids } }, cardsPerRem: 0 });
+      // The document has them the other way round.
+      const w = await start({ lag: 4, items: ids.map((id, i) => due(id, 10 + i)).reverse(), docs: { D: { ids: [...ids].reverse() } }, cardsPerRem: 0 });
       void w.plugin.storage.setSynced('randomness_kb', mixing);
       await pass(50);
       w.open('/flashcards/D', 'D', { cards: 30 });
@@ -270,7 +309,10 @@ describe('Another', () => {
       // RemNote holds one item for its next slot: that one cannot come here.
       const held = ids.filter((id) => !seen.slice(0, 11).includes(id));
       assert.deepEqual([held.length, new Set(seen.slice(0, 11)).size], [1, 11], seen.join(' '));
-      if (mixing === 0) assert.deepEqual(seen.slice(0, 11), ids.filter((id) => id !== held[0]));
+      const byPriority = ids.filter((id) => id !== held[0]);
+      if (mixing === 0) assert.deepEqual(seen.slice(0, 11), byPriority);
+      const drawn = seen.slice(1, 11); // by Another; the first one is the queue's
+      if (mixing === 1) assert.notDeepEqual(drawn, [...drawn].sort());
     });
   }
 
@@ -292,6 +334,69 @@ describe('Another', () => {
       await pass(3000);
     }
     assert.ok(w.shown.includes(aside), `${aside} was set aside; shown after the restart: ${w.shown}`);
+  });
+
+  // (2026-12-30, owner request) The one RemNote holds for its next slot was never drawn, and with three items Another went to
+  // and fro between the other two.
+  for (const cards of [0, 40])
+    for (const n of [3, 4, 5])
+      it(`shows each of ${n} once in every round (${cards} flashcards)`, async () => {
+        const ids = Array.from({ length: n }, (_, i) => `f${i}`);
+        const w = await start({ items: ids.map((id, i) => due(id, 10 * i)), docs: { F: { ids, scopeMs: 50 } }, cardsPerRem: cards ? 6 : 0 });
+        w.synced.set('randomness_kb', 0);
+        w.open('/flashcards/F', 'F', { cards });
+        await untilAnItemIsUp(w);
+        const seen = [w.onScreen];
+        for (let i = 1; i < 3 * n; i++) {
+          void w.mods.swap.requestAnotherIncRem(w.plugin, w.onScreen);
+          await pass(3000);
+          seen.push(w.onScreen);
+        }
+        for (let from = 0; from < 3 * n; from += n) assert.equal(new Set(seen.slice(from, from + n)).size, n, `${seen}`);
+      });
+
+  it('and after a restart of the plugin it leaves out none that is still due', async () => {
+    // A folder with flashcards: a, Another: b, Skip; some cards later c, the last item RemNote was handed.
+    const ids = 'abcdef'.split('');
+    const w = await start({ items: ids.map((id, i) => due(id, 10 * i)), docs: { F: { ids, scopeMs: 50 } }, cardsPerRem: 6 });
+    w.synced.set('randomness_kb', 0);
+    const another = async () => { void w.mods.swap.requestAnotherIncRem(w.plugin, w.onScreen); await pass(3000); return w.onScreen; };
+    w.open('/flashcards/F', 'F', { cards: 400 });
+    await untilAnItemIsUp(w);
+    await another();
+    w.pop();
+    await pass(3000);
+    await untilAnItemIsUp(w);
+    for (let i = 0; i < 4; i++) await another(); // all have been shown, and a new round has begun
+    w.restart();
+    await pass(5000);
+    const after = new Set<string>();
+    for (let i = 0; i < 10; i++) after.add(await another());
+    assert.deepEqual([...after].sort(), ['a', 'c', 'd', 'e', 'f']); // b was skipped
+  });
+
+  it('nor does it draw, after a restart, the one RemNote holds', async () => {
+    const ids = ['f1', 'f2', 'f3', 'f4', 'f5'];
+    const w = await start({ items: ids.map((id, i) => due(id, 40 + i)), docs: { F: { ids, scopeMs: 50 } }, cardsPerRem: 0 });
+    w.synced.set('randomness_kb', 0);
+    const another = async () => { let r: any; void w.mods.swap.requestAnotherIncRem(w.plugin, w.onScreen).then((x: any) => (r = x)); await pass(3000); return r?.outcome; };
+    w.open('/flashcards/F', 'F', { cards: 400 });
+    await untilAnItemIsUp(w);
+    for (let i = 0; i < 2; i++) await another();
+    for (let i = 0; i < 6 && !(w.pending && (w.session.get('queue-slot-swap')?.aside ?? []).includes(w.pending.remId)); i++) {
+      w.pop();
+      await pass(3000);
+      await untilAnItemIsUp(w);
+    }
+    const holds = w.pending?.remId;
+    assert.ok(holds, 'RemNote holds one that was set aside');
+    w.restart();
+    await pass(5000);
+    for (let i = 0; i < 3; i++) {
+      const outcome = await another();
+      if (outcome === 'swapped') assert.notEqual(w.onScreen, holds, 'drawn in this slot, and held for the next one');
+      if (w.pending?.remId !== holds) break; // it has come
+    }
   });
 
   it('works again after one call that RemNote refused', async () => {

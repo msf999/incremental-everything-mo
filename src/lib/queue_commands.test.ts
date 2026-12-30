@@ -4,7 +4,7 @@
  */
 import { makeQueue } from './sdk_test_commands';
 import { pause } from './sdk_test_fakes';
-import { nextRepDateSlotCode, powerupCode } from './consts';
+import { nextRepDateSlotCode, powerupCode, queueShownDocumentKey, queueWidgetInstanceKey } from './consts';
 import { after, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -50,6 +50,24 @@ describe('Cmd/Ctrl+→ (2026-12-28)', () => {
     w.plugin.focus.getFocusedRem = none;
     await w.press('next-in-queue');
     assert.deepEqual([w.reviews('A'), w.onScreen()], [1, 'B']);
+  });
+
+  it('is the queue’s key when the cursor is one that nobody put there (2026-12-30)', async () => {
+    // What RemNote answers after a click within 0.2 s of a scroll in the item (queue_text_selection.test.ts).
+    const w = await makeQueue(['A', 'B', 'C']);
+    w.mountMs = 100;
+    const line = { _id: 'a line of A', text: ['a line of A'] };
+    Object.assign(w.plugin.focus, { getFocusedRem: async () => line, getFocusedPortal: async () => ({ _id: 'A' }) });
+    Object.assign(w.plugin.editor, {
+      getSelection: async () => ({ type: 'Text', remId: line._id, range: { start: 3, end: 3 }, richText: [] }),
+      getCaretPosition: async () => ({ left: 200, top: 300, width: 0, height: 18 }),
+    });
+    w.plugin.window.getFocusedPaneId = async () => 'pane';
+    w.plugin.widget.getDimensions = async () => ({ left: 100, top: 100, width: 800, height: 600 });
+    await w.setSession(queueWidgetInstanceKey, 7);
+    await w.setSession(queueShownDocumentKey, { itemId: 'A', documentId: 'A' });
+    await w.press('next-in-queue');
+    assert.deepEqual([w.reviews('A'), w.onScreen(), w.toasts], [1, 'B', []]);
   });
 });
 

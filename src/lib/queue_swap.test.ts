@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { QueueSlotSwap } from './consts';
 
-const { orderForAnother, asideAfter, remInSlot, slotOf, newSlotId } = require('./queue_swap') as typeof import('./queue_swap');
+const { orderForAnother, asideAfter, movesOnToHeld, remInSlot, slotOf, newSlotId } = require('./queue_swap') as typeof import('./queue_swap');
 
 const items = (n: number) => Array.from({ length: n }, (_, i) => ({ remId: `r${i}` }));
 const ids = (list: { remId: string }[]) => list.map((x) => x.remId);
@@ -61,10 +61,11 @@ describe('the order Another draws from', () => {
     const how = { ...options, ...over };
     let shown = 'r0';
     let aside: string[] = [];
+    let roundEnd: string | null = null;
     const seen = [shown];
     for (let i = 0; i < presses; i++) {
       const next = orderForAnother(items(n).filter((x) => x.remId !== shown), aside, how)[0].remId;
-      aside = asideAfter(aside, shown, next, how.inOrder);
+      ({ aside, roundEnd } = asideAfter(aside, shown, next, how.inOrder, roundEnd));
       shown = next;
       seen.push(shown);
     }
@@ -74,6 +75,15 @@ describe('the order Another draws from', () => {
   it('shows every item once before one comes back', () => {
     for (const randomness of [0, 0.2, 1]) {
       for (const n of [3, 7, 40]) assert.equal(new Set(run(n, n - 1, { randomness })).size, n, `${n} due, randomness ${randomness}`);
+    }
+  });
+
+  it('… and so in every round that follows', () => {
+    for (const randomness of [0, 0.2, 1]) {
+      for (const n of [2, 3, 4, 7, 12]) {
+        const seen = run(n, 6 * n, { randomness });
+        for (let i = 0; i < 6; i++) assert.equal(new Set(seen.slice(i * n, i * n + n)).size, n, `${n} due, randomness ${randomness}, round ${i + 1}: ${seen}`);
+      }
     }
   });
 
@@ -114,6 +124,19 @@ describe('the order Another draws from', () => {
       const round = ids(items(n));
       assert.deepEqual(run(n, 4 * n, { inOrder: true }), [...round, ...round, ...round, ...round, 'r0']);
     }
+  });
+});
+
+describe('the one RemNote holds for its next slot (2026-12-30)', () => {
+  const comes = (held: string | null, drawn: string | null, aside: string[]) => movesOnToHeld(held, drawn, aside);
+  it('is left to come by itself while there are others not shown yet', () => assert.equal(comes('h', 'new', ['a', 'b']), false));
+  it('comes before what was set aside', () => assert.equal(comes('h', 'a', ['a', 'b']), true));
+  it('comes in its turn when it was set aside itself', () => {
+    assert.equal(comes('a', 'b', ['a', 'b']), true);
+    assert.equal(comes('b', 'a', ['a', 'b']), false);
+  });
+  it('comes when there is nothing else, and nothing comes when it holds none', () => {
+    assert.deepEqual([comes('h', null, []), comes(null, 'a', ['a']), comes(null, null, [])], [true, false, false]);
   });
 });
 

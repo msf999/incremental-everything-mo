@@ -138,7 +138,7 @@ export function forgetWordsSelectedInQueue(): void {
 //    leftover scrolls out of the frame with its line.
 // In RemNote's phone and tablet apps the view can be typed into (ExtractViewer), so there it counts.
 
-async function isLeftInQueueView(plugin: RNPlugin): Promise<boolean> {
+export async function isLeftInQueueView(plugin: RNPlugin): Promise<boolean> {
   if (isMobileApp) return false;
   const [{ remId }, shownDocument, pane, editing, preview, drawn] = await Promise.all([
     incRemOnQueueScreen(plugin),

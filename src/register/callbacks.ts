@@ -431,6 +431,12 @@ export function registerCallbacks(plugin: ReactRNPlugin, opts?: { superLight?: b
           practiced: queueInfo.cardsPracticed,
           remaining: queueInfo.numCardsRemaining,
         });
+        // FORK (2026-10-11, reproduced live): remember the item RemNote now holds for its next slot. A plugin restart forgets
+        // it, and the restarted plugin served it once more for the slot after it — the same item twice in a row (the
+        // activation bootstrap in events.ts marks it seen). (2026-12-30) At every answer, "nothing" too: written for an item
+        // alone, the key went on naming the last one long after that was on the screen, and once Another had been through all
+        // of them a restart took it for shown. Fire-and-forget, like everything on this path.
+        void plugin.storage.setSession(queueHeldCandidateKey, result?.remId ?? null).catch(() => undefined);
         const label = result ? `IncRem ${result.remId}` : 'flashcard (null)';
         if (totalMs >= SLOW_CALL_WARN_MS) {
           // Unconditional. This path is synchronous by construction, so it can
@@ -618,19 +624,12 @@ export function registerCallbacks(plugin: ReactRNPlugin, opts?: { superLight?: b
         // fast run of Skips or 🔄. Refill now, not after the next pause; and with no flashcards
         // left let the empty-queue rescue run again: RemNote shows its finished screen next and
         // the item it parks for that screen is shown only by the rescue's pop.
-        if (refillNowIfDry(plugin, prefetchInfo)) {
-          if (queueInfo.numCardsRemaining === 0) rearmEmptyQueueRescue(prefetchInfo);
-        } else {
-          scheduleQueuePrefetchRefill(plugin, prefetchInfo);
-        }
+        // (2026-12-30, reproduced live) At every "nothing", also when nothing more is due by now: RemNote asks while the
+        // last item is still up, and what becomes due until that is done with was counted and never shown.
+        if (queueInfo.numCardsRemaining === 0) rearmEmptyQueueRescue(prefetchInfo);
+        if (!refillNowIfDry(plugin, prefetchInfo)) scheduleQueuePrefetchRefill(plugin, prefetchInfo);
         return finish(null, 'no-due-increms');
       }
-
-      // FORK (2026-10-11, reproduced live): remember the item RemNote now holds for its next
-      // slot. A plugin restart forgets it, and the restarted plugin served it once more for
-      // the slot after it — the same item twice in a row (the activation bootstrap in
-      // events.ts marks it seen). Fire-and-forget, like everything on this path.
-      void plugin.storage.setSession(queueHeldCandidateKey, candidate.remId);
 
       // FORK (2026-10-11, review, reproduced live): the review clock is no longer started
       // here. RemNote asks for this slot while the previous card is still on screen

@@ -246,7 +246,7 @@ import { isQueuePage } from '../lib/queue_url'; // FORK (2026-12-26)
 import { incRemPreviewWidgetId, incRemPreviewOpenKey, IncRemPreviewOpen, INC_REM_PREVIEW_FRESH_MS } from '../lib/consts'; // FORK (2026-11-14)
 import { queueStaleSkippedKey, queueRepeatSkippedKey, QueueStaleSkipped } from '../lib/consts'; // FORK (2026-12-07, review R1)
 import { incRemOnQueueScreen, queueItemChangedAt, settledIncRemOnQueueScreen } from '../lib/queue_item_on_screen'; // FORK (2026-12-23, R-029)
-import { selectionInQueue } from '../lib/queue_text_selection'; // FORK (2026-12-23)
+import { isLeftInQueueView, selectionInQueue } from '../lib/queue_text_selection'; // FORK (2026-12-23; the first 2026-12-30)
 // FORK (2026-11-21): Ctrl+E — the ✎ Edit panel over the queue card (Deviation 19).
 import { extractEditorTargetKey, extractEditorRequestKey, extractEditorRequestAckKey } from '../lib/consts';
 import type { ExtractEditorRequest } from '../lib/consts';
@@ -3954,8 +3954,11 @@ export async function registerCommands(plugin: ReactRNPlugin) {
     // FORK (2026-12-28, reproduced live): in a text this key means "to the end of the line" ("the next word" on Windows),
     // and RemNote runs the command as well. Pressed while typing in the ✎ Edit panel it recorded a review, took the item
     // away, and the rest of what was typed went nowhere; in a document it said "only works in the queue" each time.
+    // (2026-12-30, reproduced live) But not for a cursor nobody put there: after a click close to a scroll in the item RemNote
+    // goes on calling the clicked line focused, with nothing to see, and this key was dead until the next click.
     action: async () => {
-      if (await plugin.focus.getFocusedRem().catch(() => undefined)) return;
+      const inText = await plugin.focus.getFocusedRem().catch(() => undefined);
+      if (inText && !(await isLeftInQueueView(plugin).catch(() => false))) return;
       return runNextInQueueAction();
     },
   });

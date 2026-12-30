@@ -36,8 +36,9 @@ export function remInSlot(ctx: SlotContext, swap: QueueSlotSwap | null): string 
  * priority settings and mixing we have established"). `due` is sorted by priority, and the queue's own lottery mixes
  * as much of it as the Sorting Criteria say (`randomness`). Until then all of it was mixed, whatever they said.
  *
- * What was set aside follows, oldest first: it comes back once the rest has been shown. With the last five alone
- * waiting, thirty presses on the owner's 2,029 due items went round the same thirteen.
+ * What was set aside follows, oldest first: it comes back once the rest has been shown (the one RemNote holds for its
+ * next slot among them: movesOnToHeld). With the last five alone waiting, thirty presses on the owner's 2,029 due items
+ * went round the same thirteen.
  *
  * In Practice in Order it is in the document's order and stays so: pressing on goes through the whole document,
  * then round again.
@@ -55,18 +56,40 @@ export function orderForAnother<T extends { remId: string }>(
 }
 
 /**
- * What is set aside after a press: the one left joins the others. One that had been set aside is drawn only when all
- * the rest has been shown (above), so with it a new round begins and the others are back in the list. Not in Practice
- * in Order, where the oldest first is the document's order.
+ * What is set aside after a press: the one left joins the others. One that had been set aside comes only when all the rest
+ * has been shown (above), so with it a new round begins and the others are back in the list. The one the round before
+ * ended with is the exception (`roundEnd`): set aside when this round began, it is the last of this one, not the first of
+ * the next (2026-12-30: taken for that, from the third round on one was left out now and then while others came twice).
+ * No rounds in Practice in Order, where the oldest first is the document's order.
  */
-export function asideAfter(aside: string[], left: string, drawn: string | null, inOrder: boolean): string[] {
-  const newRound = !inOrder && drawn !== null && aside.includes(drawn);
-  return [...(newRound ? [] : aside.filter((id) => id !== left && id !== drawn)), left];
+export function asideAfter(
+  aside: string[],
+  left: string,
+  drawn: string | null,
+  inOrder: boolean,
+  roundEnd: string | null = null
+): { aside: string[]; roundEnd: string | null } {
+  const newRound = !inOrder && drawn !== null && drawn !== roundEnd && aside.includes(drawn);
+  if (newRound) return { aside: [left], roundEnd: left };
+  return { aside: [...aside.filter((id) => id !== left && id !== drawn), left], roundEnd: drawn === roundEnd ? null : roundEnd };
+}
+
+/**
+ * Whether the queue moves on to the item RemNote holds for its next slot, in place of showing `drawn` in this one
+ * (2026-12-30, owner request). That item is never drawn, so that it does not come twice. But once all the others had been
+ * shown Another brought back what had been set aside before that one had been seen at all, and of three items it went to
+ * and fro between two. So it comes before what was set aside, or in its turn when it was set aside itself.
+ */
+export function movesOnToHeld(held: string | null, drawn: string | null, aside: string[]): boolean {
+  if (!held) return false;
+  if (!drawn) return true;
+  const turnOf = (id: string) => aside.indexOf(id); // -1: never set aside
+  return turnOf(drawn) >= 0 && turnOf(held) < turnOf(drawn);
 }
 
 export type AnotherIncRemResult =
   | { outcome: 'swapped'; showRemId: string }
-  /** RemNote held the only other one for its next slot: the queue has moved on to it. */
+  /** The one RemNote holds for its next slot was to come: the queue has moved on to it (movesOnToHeld). */
   | { outcome: 'next' }
   | { outcome: 'none' }
   /** The queue moved on by itself while another was looked for (2026-12-26): nothing was changed. */

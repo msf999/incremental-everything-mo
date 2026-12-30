@@ -337,6 +337,20 @@ describe('the pass over the list, when something was refused or left out (2026-1
     assert.deepEqual([w.slimIds().includes('new'), w.cached().has('new'), reads[3]], [true, true, 0]);
   });
 
+  it('writes the short list again when it alone was refused: the queue goes by that one (2026-12-30)', async () => {
+    const w = makeWorld(20);
+    await loadAndPersist(w.plugin);
+    const set = w.plugin.storage.setSession;
+    let refusals = 1;
+    w.plugin.storage.setSession = async (k: string, v: unknown) => {
+      if (k === allIncrementalRemSlimKey && refusals-- > 0) throw new Error('Plugin Error: refused');
+      return set(k, v);
+    };
+    await updateIncrementalRemCache(w.plugin, { ...w.cached().get('rem3')!, nextRepDate: NEXT + 9 * DAY });
+    const short = (w.session.get(allIncrementalRemSlimKey) as any[]).find((r) => r.remId === 'rem3');
+    assert.equal(short.nextRepDate, NEXT + 9 * DAY);
+  });
+
   it('keeps the mark of a Rem that RemNote left out of its list of tagged Rems', async () => {
     const w = makeWorld(20);
     await loadAndPersist(w.plugin);

@@ -14,6 +14,7 @@ import {
 import { keepHistoryOfUntagged } from '../dismissed'; // FORK (2026-12-26)
 import { isSuperLightMode } from '../super_light';
 import { isOperationSuppressed } from '../operation_suppression'; // FORK (2026-12-23, R-061)
+import { untilAnswered } from '../track'; // FORK (2026-12-30)
 
 /**
  * The only fields queue item selection actually uses. See
@@ -59,9 +60,11 @@ export async function writeIncRemCaches(
   allRems: IncrementalRem[]
 ): Promise<void> {
   if (await isSuperLightMode(plugin)) return;
+  // FORK (2026-12-30): each asked for again when it is refused. With the short one alone refused, the queue went by the old
+  // one, and the pass that puts such things right compares the full one: it saw nothing to do until the next write.
   await Promise.all([
-    plugin.storage.setSession(allIncrementalRemKey, allRems),
-    plugin.storage.setSession(allIncrementalRemSlimKey, allRems.map(toSlim)),
+    untilAnswered('the list', () => plugin.storage.setSession(allIncrementalRemKey, allRems), { tries: 3 }),
+    untilAnswered('the short list', () => plugin.storage.setSession(allIncrementalRemSlimKey, allRems.map(toSlim)), { tries: 3 }),
   ]);
 }
 
