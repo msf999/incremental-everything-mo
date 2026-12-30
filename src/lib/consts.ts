@@ -536,7 +536,7 @@ export const queueInfoBarHeightKey = 'queue-info-bar-height';
 // FORK (Deviation 9, 2026-10-10): the queue counter's parenthesised figure counts the due
 // IncRems whose priority is BELOW this — the distribution bar's 0-band ("priority 9 and lower").
 export const urgentPriorityLimit = 10;
-// FORK (Deviation 16, 2026-10-10; a new shuffle since 2026-12-23): Another — a different due
+// FORK (Deviation 16, 2026-10-10; a new list each time since 2026-12-23): Another — a different due
 // Incremental Rem in the queue slot on screen. A widget posts a request naming the one it is
 // showing; the index widget's prefetch tracker answers (lib/queue_swap.ts, lib/queue_prefetch.ts).
 export const queueSwapRequestKey = 'queue-swap-request';

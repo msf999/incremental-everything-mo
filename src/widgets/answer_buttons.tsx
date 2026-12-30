@@ -1105,7 +1105,7 @@ export function AnswerButtons() {
 
         {/* FORK (Deviation 16, 2026-10-10): another item — a different due Incremental Rem in
             this same queue slot, right away: no review, no reschedule, no detour through the
-            flashcards. This one goes back into the shuffle (2026-12-23, lib/queue_swap.ts).
+            flashcards. This one goes back into the list (2026-12-23, lib/queue_swap.ts).
             FORK (2026-11-24): in the middle of the row (rowSide); on a phone a fixed width
             between two sides of equal width. */}
         <Button

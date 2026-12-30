@@ -4014,7 +4014,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
     id: 'another-inc-item',
     name: 'Another Item in Queue',
     description:
-      'Draw a different due Incremental Rem from a new shuffle and show it in place of this one, which goes back in — no review, no reschedule.',
+      'Show a different due Incremental Rem in place of this one, chosen as your Sorting Criteria say; this one goes back in — no review, no reschedule.',
     keyboardShortcut: 'opt+r',
     action: async () => runQueueActionOnce(async () => {
       const url = await plugin.window.getURL();
