@@ -173,6 +173,11 @@ export const IncrementalRep = z.object({
    */
   previousPriority: z.number().min(0).max(100).optional(),
   /**
+   * FORK (2026-12-30): the Rotation the Rem had, on its 'dismissed' entry: it gets it back when it is made
+   * incremental again (lib/dismissed). Without this line zod drops it, with no compile error.
+   */
+  rotation: z.string().optional(),
+  /**
    * Which gesture changed the priority, for 'priorityChange' entries — one of
    * the PriorityChangeEvent codes in lib/priority_history.ts, the same
    * vocabulary the CardPriority history uses. Stored as a plain string rather

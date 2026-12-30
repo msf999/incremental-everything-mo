@@ -48,7 +48,7 @@ import { FORK_FEATURES } from '../fork_gates'; // FORK (Deviation 13, 10297b3 sy
 import { isSuperLightModeKnownActive } from '../super_light';
 
 /** Bump to invalidate every stored copy after a shape change. */
-export const INCREM_STORE_VERSION = 1;
+export const INCREM_STORE_VERSION = 2; // FORK (2026-12-30): a history entry can carry `rotation`
 
 /** Past this age since the last full read, the next load is a cold one. */
 export const INCREM_MAX_WARM_STORE_AGE_MS = 7 * 24 * 60 * 60 * 1000;

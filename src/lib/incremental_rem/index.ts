@@ -1172,7 +1172,9 @@ export async function initIncrementalRem(plugin: ReactRNPlugin, rem: PluginRem, 
       const [rawInitialPriority, dateRef] = await Promise.all([
         options?.priority !== undefined
           ? Math.min(100, Math.max(0, options.priority))
-          : getInitialPriority(plugin, rem, defaultPriority, options?.explicitParentId),
+          // FORK (2026-12-30, owner request): a Rem that was dismissed gets the priority it had. It took that of the
+          // nearest incremental ancestor or the default, and one dismissed at 100 came back among the first.
+          : dismissed.kept.priority ?? getInitialPriority(plugin, rem, defaultPriority, options?.explicitParentId),
         getDailyDocReferenceForDate(plugin, nextRepDate),
       ]);
       // FORK (2026-12-26): thrown, not returned. Every caller went on as if the Rem had been made incremental,
@@ -1195,7 +1197,8 @@ export async function initIncrementalRem(plugin: ReactRNPlugin, rem: PluginRem, 
       // Inherit Rotation from closest incremental ancestor, or default to "Default".
       // Resolved before the slot-write batch so the value is also in scope for the
       // constructed cache entry below.
-      const initialRotation = options?.rotation ?? (await getInitialRotation(plugin, rem));
+      // FORK (2026-12-30, owner request): a Rem that was dismissed gets the Rotation it had, "Default" included.
+      const initialRotation = options?.rotation ?? dismissed.kept.rotation ?? (await getInitialRotation(plugin, rem));
 
       // Create 'madeIncremental' marker to indicate the start of a new learning session
       // This is used by the scheduler to count only reps since this marker
