@@ -39,10 +39,10 @@ import {
 } from '../register/queue_display_commands';
 import { registerMcScissors } from '../lib/mc_scissors';
 import { registerTrueFalseClusterTracker, registerTrueFalseCommands, registerTrueFalsePowerups } from '../register/true_false';
-import { autoRefreshPriorityQueueId, enableHideInQueueIntegrationId, enableFlashcardPrioritisationId, pdfHighlightBordersReloadKey, priorityBandColorsReloadKey, priorityColorScaleKey, cardInfoBarHeightKey, clusterExtraDetailOverrideKey, editorReviewTimerHeightsKey } from '../lib/consts';
+import { autoRefreshPriorityQueueId, enableHideInQueueIntegrationId, enableFlashcardPrioritisationId, pdfHighlightBordersReloadKey, priorityBandColorsReloadKey, priorityColorScaleKey, cardInfoBarHeightKey, clusterExtraDetailNeededKey, clusterExtraDetailOverrideKey, editorReviewTimerHeightsKey } from '../lib/consts';
 import { registerCardInfoBarDockCss } from '../lib/card_info_bar_dock';
 import { installQueueInfoBarDock } from '../lib/queue_info_bar_dock'; // FORK (Deviation 14)
-import { registerClusterExtraDetailCss } from '../lib/cluster_extra_detail';
+import { clusterExtraDetailOnDemand, registerClusterExtraDetailCss } from '../lib/cluster_extra_detail';
 import { registerEditorReviewTimerHeadersCss } from '../lib/editor_review_timer_sticky';
 import { refreshKbPriorityQueueAtStartup } from '../lib/priority_review_document/queue_doc';
 import { bandVerboseLogsEnabled } from '../lib/priority_bands';
@@ -289,14 +289,20 @@ async function onActivate(plugin: ReactRNPlugin) {
   });
 
   // cluster_extra_detail draws the tested Card Cluster member's Extra Card Details and
-  // asks for RemNote's own block (the loaded member's) to be hidden meanwhile. The
-  // widget is not registered in Super Light Mode (register/widgets.ts).
+  // asks for RemNote's own block (the loaded member's) to be hidden meanwhile. In Super
+  // Light Mode the widget is registered only while the bar under the card says this
+  // card needs it, and that alone hides RemNote's block (lib/cluster_extra_detail.ts).
   // FORK (282e8e4 sync, Deviation 13): the widget is denied with the card features
-  // (no Card Cluster in the owner's knowledge base), so nothing would set the key.
-  if (FORK_FEATURES.cardSurface && !superLight) {
+  // (no Card Cluster in the owner's knowledge base), so nothing would set the keys.
+  if (FORK_FEATURES.cardSurface) {
+    const clusterDetailOnDemand = superLight ? clusterExtraDetailOnDemand(plugin) : null;
     plugin.track(async (rp) => {
       const override = await rp.storage.getSession<boolean>(clusterExtraDetailOverrideKey);
-      await registerClusterExtraDetailCss(plugin, override);
+      const needed = clusterDetailOnDemand
+        ? !!(await rp.storage.getSession<boolean>(clusterExtraDetailNeededKey))
+        : false;
+      await registerClusterExtraDetailCss(plugin, !!override || needed);
+      await clusterDetailOnDemand?.(needed);
     });
   }
 
