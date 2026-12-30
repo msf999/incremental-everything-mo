@@ -4,7 +4,7 @@ import duration from 'dayjs/plugin/duration';
 import React from 'react';
 import { getNextSpacingDateForRem } from '../lib/scheduler';
 import { IncrementalRem } from '../lib/incremental_rem';
-import { parseRotation, nextRotationDate } from '../lib/rotation'; // FORK (2026-11-14)
+import { nextByRotation } from '../lib/rotation'; // FORK (2026-11-14)
 import { rotationWeekendId } from '../lib/consts'; // FORK (2026-11-21)
 import { useIESetting } from '../lib/settings'; // FORK (2026-11-21)
 import { calendarDaysUntil } from '../lib/calendar_days'; // FORK (2026-12-26)
@@ -59,7 +59,7 @@ export function NextRepTime(props: NextRepTimeProps): React.ReactElement {
       setScheduler(undefined);
       // FORK: a Rotation overrides the scheduler — the same call the review writer makes
       // (updateReviewRemData), so the label and the saved date cannot disagree.
-      const rotated = nextRotationDate(parseRotation(props.rem.rotation, { weekend }), Date.now(), props.rem.nextRepDate);
+      const rotated = nextByRotation(props.rem, weekend);
       if (rotated) {
         setNextTime(rotated.date);
         return;

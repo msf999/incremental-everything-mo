@@ -97,6 +97,30 @@ describe('a review', () => {
     });
   }
 
+  it('whose history is refused leaves a next date that was empty empty (2026-12-30)', async () => {
+    const w = itemWorld([repHistorySlotCode]);
+    w.slots[nextRepDateSlotCode] = [];
+    assert.equal(await updateSRSDataForRem(w.plugin, 'item', Date.now() + 5 * DAY, [{ date: 1, scheduled: 1 }] as any), null);
+    assert.deepEqual([w.slots[nextRepDateSlotCode], w.reviews()], [[], 1]);
+  });
+
+  it('keeps its note, whichever reading of the settings is refused (2026-12-30)', async () => {
+    const refusingThe = async (n: number) => {
+      const w = itemWorld();
+      const read = w.plugin.storage.getSynced;
+      let count = 0;
+      w.plugin.storage.getSynced = async (k: string) => { if (++count === n) throw refusal(); return read(k); };
+      await w.next();
+      return { count, ...w.state() };
+    };
+    const { count: readings } = await refusingThe(0);
+    assert.ok(readings > 1, `${readings}`);
+    for (let n = 1; n <= readings; n++) {
+      const { reviews, note, said } = await refusingThe(n);
+      assert.ok(reviews === 2 ? note === null : note === 'typed' && said.length === 1, `the ${n}th of ${readings}: ${JSON.stringify({ reviews, note, said })}`);
+    }
+  });
+
   it('never leaves a date without its review when its frame goes while it saves', async () => {
     const bad: string[] = [];
     for (let at = 5; at < 120; at += 10) {
@@ -186,6 +210,15 @@ describe('a review, when what stands on the Rem cannot be read (2026-12-28)', ()
     w.slots[repHistorySlotCode] = [JSON.stringify([...before, moved])];
     await updateSRSDataForRem(w.plugin, 'item', Date.now() + 5 * DAY, [...before, { date: Date.now(), scheduled: Date.now(), interval: 5 }] as any);
     assert.deepEqual(JSON.parse(w.slots[repHistorySlotCode][0]).map((h: any) => h.eventType ?? 'review'), ['review', 'rescheduledInEditor', 'review']);
+  });
+
+  it('keeps a review synced in from the phone meanwhile, also one older than the last it had read (2026-12-30)', async () => {
+    const w = itemWorld();
+    const by = (daysAgo: number, over = {}) => ({ date: Date.now() - daysAgo * DAY, scheduled: Date.now() - daysAgo * DAY, interval: 1, ...over });
+    const nine = by(9), one = by(1);
+    w.slots[repHistorySlotCode] = [JSON.stringify([nine, by(2, { notes: 'on the phone' }), one])];
+    await updateSRSDataForRem(w.plugin, 'item', Date.now() + 5 * DAY, [nine, one, by(0, { notes: 'here' })] as any);
+    assert.deepEqual(JSON.parse(w.slots[repHistorySlotCode][0]).map((h: any) => [Math.round((Date.now() - h.date) / DAY), h.notes ?? '']), [[9, ''], [2, 'on the phone'], [1, ''], [0, 'here']]);
   });
 });
 

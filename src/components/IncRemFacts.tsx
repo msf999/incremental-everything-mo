@@ -16,7 +16,7 @@ import { useIESetting } from '../lib/settings'; // FORK (2026-11-21)
 import { getIncrementalRemFromRem, IncrementalRem } from '../lib/incremental_rem';
 import type { SlimIncRem } from '../lib/incremental_rem/cache';
 import { repCountsForScheduling } from '../lib/incremental_rem/types';
-import { describeRotation, nextRotationDate, parseRotation, ROTATION_HELP } from '../lib/rotation';
+import { describeRotation, nextRotationDate, parseRotation, rhythmDate, ROTATION_HELP } from '../lib/rotation';
 import { calculateRelativePercentile } from '../lib/utils';
 import { inDaysText } from '../lib/calendar_days';
 import { priorityColor, usePriorityColorScale } from './priorityColor';
@@ -109,7 +109,7 @@ export function IncRemFacts() {
   // --- rotation ---------------------------------------------------------------
   const rule = parseRotation(incRem.rotation, { weekend });
   const rotationWords = describeRotation(rule, { weekend });
-  const afterReview = nextRotationDate(rule, now, incRem.nextRepDate);
+  const afterReview = nextRotationDate(rule, now, rhythmDate(incRem.nextRepDate, incRem.history));
 
   // --- next date ----------------------------------------------------------------
   const isDue = now >= incRem.nextRepDate;

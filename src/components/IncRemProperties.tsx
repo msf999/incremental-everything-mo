@@ -40,6 +40,7 @@ import {
   describeRotation,
   nextRotationDate,
   parseRotation,
+  rhythmDate,
   ROTATION_GROUP_LABELS,
   ROTATION_HELP,
   rotationGroup,
@@ -326,7 +327,7 @@ export function useIncRemProperties(incRems: IncRemWithDetails[]) {
       console.error('[IncRemTable] the Rotation could not be saved', remId, error);
       setPatch(remId, null);
       if (before) setPatch(remId, before);
-      await plugin.app.toast('The Rotation could not be saved.');
+      await sayNotSaved(plugin, 'The Rotation could not be saved.', error); // (2026-12-30) a toast may not come
       return false;
     }
   };
@@ -364,7 +365,7 @@ export function useIncRemProperties(incRems: IncRemWithDetails[]) {
       console.error('[IncRemTable] the next date could not be queued', remId, error);
       setPatch(remId, null);
       if (before) setPatch(remId, before);
-      await plugin.app.toast('The next date could not be saved.');
+      await sayNotSaved(plugin, 'The next date could not be saved.', error);
       return false;
     }
   };
@@ -381,7 +382,7 @@ export function useIncRemProperties(incRems: IncRemWithDetails[]) {
       return true;
     } catch (error) {
       console.error('[IncRemTable] First Added could not be saved', remId, error);
-      await plugin.app.toast('First Added could not be saved.');
+      await sayNotSaved(plugin, 'First Added could not be saved.', error);
       return false;
     }
   };
@@ -618,7 +619,7 @@ export function IncRemFactsLine(props: {
   const { row, weekend, editing, onEdit } = props;
   const rule = row.rotationRule ?? parseRotation(row.rotation, { weekend });
   const words = describeRotation(rule, { weekend });
-  const back = nextRotationDate(rule, Date.now(), row.nextRepDate);
+  const back = nextRotationDate(rule, Date.now(), rhythmDate(row.nextRepDate, row.history));
 
   let rotationFace: React.ReactNode;
   let rotationTitle: string;
@@ -798,7 +799,7 @@ function RotationEditor(props: {
   const sameAsNow = (value: string) =>
     normRotation(value) === normRotation(row.rotation) || (!hasRotation && parseRotation(value).kind === 'none');
   const unchanged = sameAsNow(text);
-  const back = nextRotationDate(rule, Date.now(), row.nextRepDate);
+  const back = nextRotationDate(rule, Date.now(), rhythmDate(row.nextRepDate, row.history));
   const save = async (value: string) => {
     if (busy || parseRotation(value, { weekend }).kind === 'invalid') return;
     if (sameAsNow(value)) return onClose();

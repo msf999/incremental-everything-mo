@@ -42,13 +42,14 @@ export async function settled(quietMs = 250, maxMs = 10_000) {
 }
 /** How long RemNote takes for each call (ms), and for single methods: net.slow['rem.setPowerupProperty'] = 400. */
 export const net = { latency: 2, slow: {} as Record<string, number> };
-/** What RemNote answers, by method. Put one that throws to have a call refused: `refuse` does that. */
+/** What RemNote answers, by method. To have a call refused: `refuse`. */
 export const handlers: Record<string, (args: any) => any> = {};
-/** RemNote refuses this call from now on, where `when` says so. The answer puts it right again. */
+const refusals: { method: string; when: (args: any) => boolean }[] = [];
+/** RemNote refuses this call from now on, where `when` says so, and answers the others as before. The answer puts it right again. */
 export function refuse(method: string, when: (args: any) => boolean = () => true): () => void {
-  const before = handlers[method];
-  handlers[method] = (a) => { if (when(a)) throw new Error('Plugin Error: refused'); return before?.(a); };
-  return () => void (handlers[method] = before);
+  const one = { method, when };
+  refusals.push(one);
+  return () => void refusals.splice(refusals.indexOf(one), 1);
 }
 let plugin: any;
 export const thePlugin = () => plugin;
@@ -59,6 +60,7 @@ export const fire = (eventId: string, listenerKey: string | undefined, args?: an
 export async function host(method: string, args: any): Promise<any> {
   calls.push({ at: Date.now(), method, args });
   await sleep(net.slow[method] ?? net.latency);
+  if (refusals.some((r) => r.method === method && r.when(args))) throw new Error('Plugin Error: refused');
   if (handlers[method]) return handlers[method](args);
   const copy = (v: any) => (v === undefined ? v : structuredClone(v));
   switch (method) {

@@ -24,7 +24,7 @@ import {
   rotationWeekendId, // FORK (2026-11-21): which days a Rotation's weekend is
 } from '../consts';
 import { recordQueueWidgetEvent } from '../queue_diagnostics'; // FORK (2026-11-14)
-import { parseRotation, nextRotationDate } from '../rotation'; // FORK (2026-11-14): Rotation in plain language
+import { nextByRotation } from '../rotation'; // FORK (2026-11-14): Rotation in plain language
 import { readRawPdfState, writeRawPdfState } from '../pdf_state';
 import { getNextSpacingDateForRem, updateSRSDataForRem } from '../scheduler';
 import { getInitialIntervalForRem } from '../scheduler_choice';
@@ -459,7 +459,7 @@ export async function updateReviewRemData(
     // "every 2 weeks on monday"), whose skipped weeks or months are counted from the date
     // the item was due on, so a late review keeps the rhythm. No rotation, or one that
     // cannot be read: the scheduler decides.
-    const rotated = nextRotationDate(parseRotation(incRem.rotation, { weekend }), Date.now(), incRem.nextRepDate);
+    const rotated = nextByRotation(incRem, weekend);
     if (rotated) {
       nextRepDateToUse = rotated.date;
       if (lastEntry) {
@@ -731,16 +731,14 @@ export async function rescheduleWithoutReview(
     // nextRepMs to the skip target. A legacy entry with no `interval` would then read
     // as the skip's length next time — pin the interval the item actually had, so a
     // skip never changes its rhythm.
+    // (2026-12-30) So also with a Rotation that skips weeks or months: from the first date skipped (rhythmDate).
     const last = base[base.length - 1];
-    if (
-      last &&
-      typeof last.interval !== 'number' &&
-      typeof last.nextRepMs === 'number' &&
-      typeof last.date === 'number'
-    ) {
+    if (last) {
+      const pinned = typeof last.interval !== 'number' && typeof last.nextRepMs === 'number' && typeof last.date === 'number';
       base[base.length - 1] = {
         ...last,
-        interval: Math.max(1, Math.round((last.nextRepMs - last.date) / MS_PER_DAY)),
+        ...(pinned ? { interval: Math.max(1, Math.round((last.nextRepMs! - last.date) / MS_PER_DAY)) } : {}),
+        skippedFrom: last.skippedFrom ?? incRem.nextRepDate,
       };
     }
     const saved = await updateSRSDataForRem(plugin, incRem.remId, targetDay, base);

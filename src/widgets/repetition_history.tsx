@@ -29,8 +29,9 @@ import { startHistoryMove } from '../lib/history_move_pick';
 import { getNextSpacingDateForRem } from '../lib/scheduler';
 import { getRemSchedulerInfo } from '../lib/scheduler_choice';
 import { describeScheduler, sameDayRepeatIndexes } from '../lib/scheduler_core';
-import { useIESetting } from '../lib/settings';
-import { ignoreSameDayReviewsId } from '../lib/consts';
+import { getIESetting, useIESetting } from '../lib/settings'; // FORK (2026-12-30): the first
+import { ignoreSameDayReviewsId, rotationWeekendId } from '../lib/consts'; // FORK (2026-12-30): the second
+import { nextByRotation } from '../lib/rotation'; // FORK (2026-12-30)
 import { MAX_NOTE_LENGTH } from '../lib/history_notes';
 import { priorityEventIcon, priorityEventLabel } from '../lib/priority_history';
 import { formatVideoContext } from '../lib/video_position';
@@ -455,6 +456,7 @@ function HistoryEntryDialog({
     const initialSeconds = entry?.reviewTimeSeconds || 0;
     const [hours, setHours] = React.useState(String(Math.floor(initialSeconds / 3600)));
     const [minutes, setMinutes] = React.useState(String(Math.round((initialSeconds % 3600) / 60)));
+    const shownSeconds = Math.floor(initialSeconds / 3600) * 3600 + Math.round((initialSeconds % 3600) / 60) * 60; // FORK (2026-12-30): as the two fields start
     const [note, setNote] = React.useState(entry?.notes || '');
     const [confirmingDelete, setConfirmingDelete] = React.useState(!!target.confirmDelete);
     const [error, setError] = React.useState<string | null>(null);
@@ -481,22 +483,32 @@ function HistoryEntryDialog({
 
     // The interval the scheduler would give this rem right now — used to prefill
     // the next-repetition date, exactly as the Ctrl+Shift+J flow does.
-    const suggestedInterval = useRunAsync(async () => {
+    // FORK (2026-12-30): and the Rem itself, for its Rotation, which decides before the scheduler, as it does for Next.
+    const suggested = useRunAsync(async () => {
         if (!isAdd || !canSchedule) return null;
         try {
             const data = await getNextSpacingDateForRem(plugin, remId, false);
-            return data?.newInterval ?? null;
+            const item = await getIncrementalRemFromRem(plugin, await plugin.rem.findOne(remId));
+            return { interval: data?.newInterval ?? null, item, weekend: await getIESetting(plugin, rotationWeekendId) };
         } catch {
             return null;
         }
     }, [isAdd, canSchedule, remId]);
 
+    // FORK (2026-12-30): the day Next would give after that session.
+    const rotated = suggested?.item && sessionValid ? nextByRotation(suggested.item, suggested.weekend, sessionMs) : null;
+    const suggestedDate = rotated
+        ? { date: rotated.date, byRotation: true }
+        : suggested?.interval && sessionValid
+        ? { date: addDays(sessionMs, suggested.interval), byRotation: false } // FORK (2026-12-28): calendar days
+        : null;
+    const suggestedDay = suggestedDate?.date ?? (sessionValid ? addDays(sessionMs, 1) : undefined);
+
     // Keep the next-rep date in step with the session date until the user edits it.
     React.useEffect(() => {
         if (!schedulingAvailable || nextRepTouched.current) return;
-        const days = suggestedInterval ?? 1;
-        setNextRepStr(dayjs(addDays(sessionMs, days)).format('YYYY-MM-DD')); // FORK (2026-12-28): calendar days
-    }, [schedulingAvailable, sessionMs, suggestedInterval]);
+        setNextRepStr(dayjs(suggestedDay).format('YYYY-MM-DD'));
+    }, [schedulingAvailable, suggestedDay]);
 
     const durationSeconds =
         (parseInt(hours || '0', 10) || 0) * 3600 + (parseInt(minutes || '0', 10) || 0) * 60;
@@ -552,8 +564,10 @@ function HistoryEntryDialog({
                     remId,
                     entry!,
                     {
-                        date: sessionMs,
-                        ...(showDuration ? { reviewTimeSeconds: durationSeconds } : {}),
+                        // FORK (2026-12-30, reproduced live): only what was changed. The form holds whole minutes, and with a
+                        // note corrected on a review of 20 seconds its time was gone, and the seconds of its moment.
+                        ...(sessionMs === dayjs(initial).startOf('minute').valueOf() ? {} : { date: sessionMs }),
+                        ...(showDuration && durationSeconds !== shownSeconds ? { reviewTimeSeconds: durationSeconds } : {}),
                         notes: note,
                     },
                     target.index
@@ -782,8 +796,8 @@ function HistoryEntryDialog({
                                         style={inputStyle}
                                     />
                                     <div style={{ fontSize: '10px', color: 'var(--rn-clr-content-tertiary)', marginTop: '4px' }}>
-                                        {suggestedInterval
-                                            ? `Suggested: ${suggestedInterval}d after the session${nextRepTouched.current ? '' : ' (applied)'}`
+                                        {suggestedDate // FORK (2026-12-30)
+                                            ? `Suggested: ${dayjs(suggestedDate.date).format('ddd D MMM')}, ${suggestedDate.byRotation ? 'by its Rotation' : `${suggested?.interval}d after the session`}${nextRepTouched.current ? '' : ' (applied)'}`
                                             : 'Pick when this Rem should come up next.'}
                                     </div>
                                 </div>

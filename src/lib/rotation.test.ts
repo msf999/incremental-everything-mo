@@ -8,6 +8,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   describeRotation,
+  nextByRotation,
   nextRotationDate,
   parseRotation,
   rotationGroup,
@@ -851,5 +852,88 @@ describe('texts that were taken for another rule (2026-12-28, the second review)
 
   it('two days of one week of the month are two', () => {
     assert.ok(rotationPeriodDays(parseRotation('first monday and tuesday'))! < 16);
+  });
+});
+
+describe('the third review (2026-12-30)', () => {
+  const words = (text: string) => describeRotation(parseRotation(text)) || 'not understood';
+
+  it('two days with a month each are those two, not both days in both months', () => {
+    for (const [t, shown] of [
+      ['last weekend of march and first weekend of october', 'every last weekend of Mar, 1st weekend of Oct'],
+      ['first monday of january and last monday of july', 'every 1st Mon of Jan, last Mon of Jul'],
+      ['1st weekend jan, 2nd weekend jul', 'every 1st weekend of Jan, 2nd weekend of Jul'],
+      ['first monday of january and first tuesday of july', 'every 1st Mon of Jan, 1st Tue of Jul'],
+      ['first weekend of march and first weekend day of october', 'every 1st weekend of Mar, 1st weekend day of Oct'],
+      ['first and third mon and fri of january', 'every 1st, 3rd Mon, Fri of Jan'],
+      ['january first monday', 'every 1st Mon of Jan'],
+    ]) assert.equal(words(t), shown, t);
+    // … and with something left over nothing is guessed.
+    for (const t of ['first monday of january and friday of july', 'first monday of january and last friday', 'first weekend of january and weekends', 'first monday of january and 3 march', 'january first monday, july last monday'])
+      assert.equal(words(t), 'not understood', t);
+    assert.equal(words('first monday of january and first monday of july'), 'every 1st Mon of Jan, 1st Mon of Jul');
+    assert.equal(words('first weekend of january and july'), 'every 1st weekend of Jan, 1st weekend of Jul');
+    assert.equal(words('first and last monday of january and july'), 'every 1st Mon of Jan, last Mon of Jan, 1st Mon of Jul, last Mon of Jul');
+    // Days of the month can have a month each.
+    assert.equal(words('first day of march and last day of october'), 'every 1 Mar, last day of Oct');
+    assert.equal(words('last day of march and september'), 'every last day of Mar, last day of Sep');
+  });
+
+  it('“of the month” is not dropped where nothing says which one', () => {
+    for (const t of ['friday of the month', 'weekend of the month', 'once on a weekend of the month', 'weekdays of the month']) assert.equal(words(t), 'not understood', t);
+    assert.equal(words('once a month on monday'), 'once a month, on Mon');
+    assert.equal(words('monthly on the first friday'), '1st Fri of the month');
+  });
+
+  it('a weekend beside a weekend day keeps both its days, or is refused', () => {
+    assert.equal(words('first weekend and second weekend day'), 'not understood');
+    assert.equal(words('first and second weekend day of the month'), '1st weekend day, 2nd weekend day of the month');
+  });
+
+  it('whatever is understood is shown in words that are the same rule', () => {
+    const days = ['monday', 'mon, wed, fri', 'saturday', 'sat and sun', 'fri and sat', 'weekdays', 'weekends', 'weekend', 'weekday', 'weekdays and weekends', 'mon to sun', 'mon to thu', 'weekend day'];
+    const lengths = ['', 'every ', 'every other ', 'every second ', 'weekly on ', 'every 2 weeks on ', 'every 3 weeks on ', 'once a week on ', 'once a fortnight on ', 'once every 3 weeks on ', 'once a month on ', 'once every 2 months on ', 'once every 5 days on ', 'every 4 ', 'once on a '];
+    const which = ['first ', 'last ', 'second last ', 'first and third ', '2nd, 4th ', 'once on the first ', 'every third '];
+    const of = ['', ' of the month', ' of every 3 months', ' of january', ' of january and july', ' every 2 years'];
+    const dates = ['1st', '1st and 15th', '15th, last day', '1st and last day', 'last day', 'day 15', 'the 31', '3 march', 'march and june', '1st and 15th of january and july', '1st and last day of march', 'first day of march and last day of october'];
+    const texts = [
+      ...lengths.flatMap((l) => days.map((d) => l + d)),
+      ...which.flatMap((w) => days.flatMap((d) => of.map((o) => w + d + o))),
+      ...dates.flatMap((d) => ['', 'every ', 'once a month on the ', 'once on '].flatMap((l) => of.map((o) => l + d + o))),
+      ...['5', '0', '1', '10 days', '3 weeks', '1.5 weeks', '1 week 2 days', '2 months', '1 year', 'quarterly', 'fortnightly', 'twice a month', 'every 90 days'],
+    ];
+    let understood = 0;
+    const wrong: string[] = [];
+    for (const options of [undefined, { weekend: 'friday-saturday' as const }])
+      for (const text of texts) {
+        const rule = parseRotation(text, options);
+        if (rule.kind === 'none' || rule.kind === 'invalid') continue;
+        understood++;
+        const shown = describeRotation(rule, options);
+        if (shown === 'every day') continue; // all seven days, or a length of one: the same dates
+        try { assert.deepEqual(parseRotation(shown, options), rule); } catch { wrong.push(`${text} → ${shown} → ${describeRotation(parseRotation(shown, options), options) || 'not understood'}`); }
+      }
+    assert.deepEqual([...new Set(wrong)], []);
+    assert.ok(understood > 600, `${understood}`);
+  });
+
+  // From here on, a rule that skips weeks: Monday 11 January 2027 is in the rhythm, the 4th and the 18th are not.
+  const MON = at(2027, 1, 11, 0, 0), WED = at(2026, 12, 30, 0, 0);
+  const next = (due: number, history: any[], now: number, rotation = 'every 2 weeks on monday') => ymd(nextByRotation({ rotation, nextRepDate: due, history }, undefined, now)!.date);
+  const moved = (from: number, over = {}) => ({ date: from - 1, scheduled: from, keepsInterval: true, ...over });
+
+  it('a day picked once does not move “every 2 weeks on monday” into the other weeks', () => {
+    assert.equal(next(MON, [], MON), '2027-01-25');
+    assert.equal(next(WED, [], WED + 1), '2027-01-04', 'the rule has just been written: at the next Monday');
+    assert.equal(next(WED, [moved(MON, { eventType: 'rescheduledInEditor' })], WED + 1), '2027-01-11', 'moved in the table');
+    assert.equal(next(WED, [moved(MON), moved(at(2027, 1, 5))], WED + 1), '2027-01-11', 'moved twice');
+    assert.equal(next(WED, [moved(MON), { date: 1, scheduled: 1, eventType: 'priorityChange' }], WED + 1), '2027-01-11', 'and its priority changed since');
+    assert.equal(next(WED, [{ date: 1, scheduled: 1, interval: 14, skippedFrom: MON }], WED + 1), '2027-01-11', 'skipped to another day');
+    assert.equal(next(at(2027, 1, 14), [{ date: 1, scheduled: 1, skippedFrom: MON }, moved(at(2027, 1, 13))], at(2027, 1, 14)), '2027-01-25', 'skipped, then picked at a review');
+  });
+
+  it('a date chosen for good does start it anew, and so does another review', () => {
+    assert.equal(next(at(2027, 1, 18, 0), [moved(MON), { date: 1, scheduled: 1, eventType: 'manualDateReset' }], at(2027, 1, 18)), '2027-02-01');
+    assert.equal(next(at(2027, 1, 18, 0), [moved(MON), { date: 1, scheduled: 1, interval: 14 }], at(2027, 1, 18)), '2027-02-01');
   });
 });

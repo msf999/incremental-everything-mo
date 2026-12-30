@@ -9,7 +9,7 @@ import { add, cached, dayId, fillCache, history, incRem, kb, nextDay, prop } fro
 import { before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  allIncrementalRemKey, firstAddedSlotCode, nextRepDateSlotCode, noticesKey, powerupCode, prioritySlotCode, rotationSlotCode,
+  allIncrementalRemKey, failedReviewJobsKey, firstAddedSlotCode, nextRepDateSlotCode, noticesKey, powerupCode, prioritySlotCode, rotationSlotCode,
 } from './consts';
 const { updateIncrementalRemCache } = require('./incremental_rem/cache') as typeof import('./incremental_rem/cache');
 const { getIncrementalRemFromRem } = require('./incremental_rem') as typeof import('./incremental_rem');
@@ -100,6 +100,37 @@ describe(`the table of Incremental Rems (${process.env.VIEW ?? 'inc_rem_main_vie
     allow();
     await pickNext('Date refused', 10);
     assert.deepEqual([inRow('Date refused', NEXT).textContent, nextDay('date')], ['in 10 days', inDays(10)]);
+  });
+
+  it('a next date stays on the row when only an older one of that Rem has failed (2026-12-30)', async () => {
+    await more('again', { text: ['Picked again'], priority: 19, dueIn: 3 });
+    net.slow['rem.setPowerupProperty'] = 1200; // its job is under way
+    await pickNext('Picked again', 10);
+    await thePlugin().storage.setSession(failedReviewJobsKey, [{ id: 'the job before it', remId: 'again' }]);
+    await sleep(200);
+    assert.equal(inRow('Picked again', NEXT).textContent, 'in 10 days');
+    delete net.slow['rem.setPowerupProperty'];
+    await sleep(1300);
+    await settled();
+    assert.equal(nextDay('again'), inDays(10));
+  });
+
+  it('a Rotation and a First Added that could not be saved are said in a notice, which stays (2026-12-30)', async () => {
+    const allow = [refuse('rem.setPowerupProperty', refused('prio', rotationSlotCode)), refuse('rem.setPowerupProperty', refused('prio', firstAddedSlotCode))];
+    await click(inRow('Priority refused', /^No Rotation/));
+    await type(field(), 'every 5 days');
+    await press(field(), 'Enter');
+    await settled();
+    const rotation = said().slice(-1)[0];
+    await press(field(), 'Escape');
+    await click(inRow('Priority refused', /^First Added/));
+    await type(field(), inDays(-7));
+    await press(field(), 'Enter');
+    await settled();
+    const firstAdded = said().slice(-1)[0];
+    await press(field(), 'Escape');
+    allow.forEach((again) => again());
+    assert.deepEqual([rotation, firstAdded], ['The Rotation could not be saved.', 'First Added could not be saved.']);
   });
 
   it('a priority that could not be saved is said, and the row keeps the old one, at the next load too', async () => {

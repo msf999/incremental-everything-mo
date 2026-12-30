@@ -10,7 +10,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { getIncrementalRemFromRem, requestQueueDashboardRefocus } from '../lib/incremental_rem';
 import { captureQueueReviewSeconds, enqueueReviewJob, newReviewJobId } from '../lib/incremental_rem/review_jobs';
 import { getNextSpacingDateForRem } from '../lib/scheduler';
-import { incremReviewStartTimeKey } from '../lib/consts';
+import { incremReviewStartTimeKey, rotationWeekendId } from '../lib/consts'; // FORK (2026-12-30): the second
 import dayjs from 'dayjs';
 import { findClosestIncrementalAncestor } from '../lib/priority_inheritance';
 import { useAcceleratedKeyboardHandler } from '../lib/keyboard_utils';
@@ -32,6 +32,8 @@ import {
 import { resolveRemTextForBreadcrumb } from '../lib/richTextRemRefs';
 import { MAX_NOTE_LENGTH } from '../lib/history_notes';
 import { incRemOnQueueScreen } from '../lib/queue_item_on_screen'; // FORK (2026-12-26)
+import { nextByRotation } from '../lib/rotation'; // FORK (2026-12-30)
+import { getIESetting } from '../lib/settings'; // FORK (2026-12-30)
 
 async function handleRescheduleAndPriorityUpdate(
   plugin: RNPlugin,
@@ -180,7 +182,12 @@ const RescheduleInput: React.FC<{ plugin: RNPlugin; remId: string; context: 'que
       }
       const incRemData = await getIncrementalRemFromRem(plugin, await plugin.rem.findOne(remId));
 
-      setDays(String(scheduleData?.newInterval || 1));
+      // FORK (2026-12-30, reproduced live): what Next would give. A Rotation decides before the scheduler: accepted as it was
+      // proposed here, the scheduler's day took an item with "first weekend of the month" off its weekends. Another
+      // scheduler chosen below does not move it either, as with an interval typed by hand.
+      const byRotation = incRemData ? nextByRotation(incRemData, await getIESetting(plugin, rotationWeekendId)) : null;
+      if (byRotation) daysEdited.current = true;
+      setDays(String(byRotation ? Math.round(byRotation.days) : scheduleData?.newInterval || 1));
       setPriority(incRemData?.priority ?? 10);
 
       // Fetch ancestor info

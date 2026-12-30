@@ -92,6 +92,11 @@ export const IncrementalRep = z.object({
    */
   keepsInterval: z.boolean().optional(),
   /**
+   * FORK (2026-12-30): the date the item was due on before a Skip to another day, which writes no entry of its own: on
+   * the entry that was the last one then. For a Rotation that skips weeks or months (rhythmDate in lib/rotation.ts).
+   */
+  skippedFrom: z.number().optional(),
+  /**
    * Time spent reviewing in seconds
    */
   reviewTimeSeconds: z.number().optional(),

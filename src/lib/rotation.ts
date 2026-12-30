@@ -32,6 +32,7 @@
 // does not shift the series (due Mon 2 Nov, reviewed Wed 4 Nov, "every 2 weeks on monday"
 // -> Mon 16 Nov). When the due date is not a day the rule could have produced — the rule was
 // just written — there is no rhythm to keep and the series starts at the next matching day.
+// A day picked once is no new start: the weeks count on from the date the item had before it (rhythmDate, 2026-12-30).
 //
 // Which two days make the weekend — and so which five are "weekdays" — is the setting
 // "Weekend Days" (2026-11-21, owner request): Saturday and Sunday by default, or Friday and
@@ -257,7 +258,7 @@ type Tok =
   | { t: 'dayword' }
   | { t: 'adv'; unit: Unit; n: number }
   | { t: 'wd'; d: number }
-  | { t: 'class'; days: number[]; which: 'weekdays' | 'weekend' }
+  | { t: 'class'; days: number[]; which: 'weekdays' | 'weekend'; oneDay?: true }
   | { t: 'once' }
   | { t: 'ord'; n: DayOrdinal | number }
   | { t: 'lastday' }
@@ -287,7 +288,8 @@ function normalise(text: string): string {
     .replace(/\bbi-?monthly\b/g, 'bimonthly')
     .replace(/\bevery\s?day\b/g, 'daily')
     .replace(/\b(?:work(?:ing)?|business|week)[\s-]?days?\b/g, 'weekdays')
-    .replace(/\bweek[\s-]?ends?(?:\s+days?)?\b/g, 'weekends') // before the next, or "first week-end of the month" ends it
+    .replace(/\bweek[\s-]?ends?[\s-]+days?\b/g, 'weekendday') // one day of it; (2026-12-30) a word of its own
+    .replace(/\bweek[\s-]?ends?\b/g, 'weekends') // before the next, or "first week-end of the month" ends it
     .replace(/\b(?:end[\s-]of[\s-](?:the[\s-]|each[\s-]|every[\s-])?month|month[\s-]end|eom)\b/g, 'lastday')
     .replace(/(\d)\s+(st|nd|rd|th)\b/g, '$1$2')
     .replace(/([a-z])\s*-\s*([a-z])/g, '$1 to $2') // "mon-fri"
@@ -310,6 +312,7 @@ function lex(normalised: string, classes: WeekClasses): Tok[] {
     else if (word === 'once') out.push({ t: 'once' });
     else if (word === 'weekdays' || word === 'weekday') out.push({ t: 'class', days: classes.weekdays, which: 'weekdays' });
     else if (word === 'weekends' || word === 'weekend') out.push({ t: 'class', days: classes.weekend, which: 'weekend' });
+    else if (word === 'weekendday') out.push({ t: 'class', days: classes.weekend, which: 'weekend', oneDay: true });
     else if (word in WEEKDAYS) out.push({ t: 'wd', d: WEEKDAYS[word] });
     else if (word in MONTHS) out.push({ t: 'month', m: MONTHS[word] });
     else if (word in ORDINAL_WORDS) out.push({ t: 'ord', n: ORDINAL_WORDS[word] });
@@ -488,10 +491,15 @@ function readCalendar(toks: Tok[], text: string): RotationRule | null {
   const monthDays: (number | 'last')[] = [];
   const yearDates: { month: number; day: number | 'last' }[] = [];
   const monthsFilter: number[] = [];
+  // FORK (2026-12-30): "first monday of january" stands complete, and what follows it is another day, with a month of its own
+  // ("… and last monday of july"): both days were taken for both months, four a year in the place of two.
+  interface NthDays { ordinals: DayOrdinal[]; weekdays: number[]; classToks: typeof classToks; weekdayClass: boolean; namedWeekday: boolean }
+  const nthOfMonth: { month: number; days: NthDays }[] = [];
+  let monthNamed = false;
   // FORK (2026-11-21): "once …", "every 4 weekdays", and the class tokens as written.
   let once = false;
   let classCount: number | null = null;
-  const classToks: { days: number[]; which: 'weekdays' | 'weekend' }[] = [];
+  const classToks: { days: number[]; which: 'weekdays' | 'weekend'; oneDay?: true }[] = [];
 
   const setEvery = (n: number, unit: Unit) => {
     if (interval && (interval.n !== n || interval.unit !== unit)) conflict = true;
@@ -508,6 +516,10 @@ function readCalendar(toks: Tok[], text: string): RotationRule | null {
     const tok = toks[i];
     const next = toks[i + 1];
     const prev = toks[i - 1];
+    if (monthNamed && (tok.t === 'ord' || tok.t === 'wd' || tok.t === 'class')) {
+      monthNamed = weekdayClass = namedWeekday = false;
+      wdOrdinals.length = weekdays.length = classToks.length = 0;
+    }
     switch (tok.t) {
       case 'every':
         every = true;
@@ -624,6 +636,17 @@ function readCalendar(toks: Tok[], text: string): RotationRule | null {
           // "last day", "first day": of the month. "every 2nd day": an interval.
           const n = run[0];
           const ofFollows = toks[j + 1]?.t === 'of'; // "every 15th day of the month"
+          const ofMonth = ofFollows ? toks[j + 2] : undefined;
+          if (ofMonth?.t === 'month') {
+            // (2026-12-30) "first day of march and last day of october", "every 1 Mar, last day of Mar" (as it is shown):
+            // each with its own month, like "3rd of march" below
+            for (const day of run.map(asMonthDay)) {
+              if (day === null) return null;
+              yearDates.push({ month: ofMonth.m, day });
+            }
+            i = j + 3;
+            break;
+          }
           if (run.length > 1) {
             // (2026-12-28) "1st and last day of the month", "15th, last day of the month" (as such a rule is shown)
             if (every && !ofFollows) return null;
@@ -702,14 +725,16 @@ function readCalendar(toks: Tok[], text: string): RotationRule | null {
         break;
       case 'class':
         weekdayClass = true;
-        classToks.push({ days: tok.days, which: tok.which });
+        classToks.push({ days: tok.days, which: tok.which, ...(tok.oneDay ? { oneDay: true } : {}) });
         tok.days.forEach(addWeekday);
         i++;
         break;
       case 'month': {
         // "march 3", "march 3rd"; or a month on its own ("first monday of january", "every june").
         const after = toks[i + 1];
-        const afterAfter = toks[i + 2];
+        let k = i + 2;
+        while (after?.t === 'ord' && toks[k]?.t === 'ord') k++; // (2026-12-30) "… of jan, 1st and 3rd mon of jul": the whole run
+        const afterAfter = toks[k];
         // (A day written BEFORE its month — "3 march" — is paired by the number's own case and
         // never reaches this one, so a number after a month here belongs to this month.)
         const takesDay =
@@ -728,6 +753,11 @@ function readCalendar(toks: Tok[], text: string): RotationRule | null {
           for (const { day } of yearDates.filter((d) => d.month === lastNamed)) {
             if (!yearDates.some((d) => d.month === tok.m && d.day === day)) yearDates.push({ month: tok.m, day });
           }
+          i++;
+        } else if (wdOrdinals.length > 0 && weekdays.length > 0) {
+          // "first monday of january", and "… and july" after it
+          nthOfMonth.push({ month: tok.m, days: { ordinals: [...wdOrdinals], weekdays: [...weekdays], classToks: [...classToks], weekdayClass, namedWeekday } });
+          monthNamed = true;
           i++;
         } else {
           if (!monthsFilter.includes(tok.m)) monthsFilter.push(tok.m);
@@ -754,6 +784,35 @@ function readCalendar(toks: Tok[], text: string): RotationRule | null {
     iv && iv.unit === unit && Number.isInteger(iv.n) && iv.n >= 1 && iv.n <= (unit === 'week' ? MAX_SKIP_WEEKS : MAX_SKIP_MONTHS)
       ? iv.n
       : null;
+
+  /** The days that "first and third monday", "last weekend" name in a month. Null: not understood. */
+  const nthDays = (named: NthDays): MonthDaySpec[] | null => {
+    // "First weekend of the month" is its two days, "first weekend day" one of them. (Until 2026-12-28 both were read
+    // as the first weekend DAY, and "second weekend" as the first one's Sunday; until 2026-12-30 it was refused.)
+    const weekends = named.classToks.some((c) => c.which === 'weekend' && !c.oneDay);
+    if (weekends && (named.namedWeekday || named.classToks.some((c) => c.which !== 'weekend' || c.oneDay))) return null; // "first weekend and monday"
+    // A class and a named day together ("weekdays and saturday") is just a list of days.
+    const asClass = named.weekdayClass && !named.namedWeekday;
+    return named.ordinals.map((ordinal) =>
+      weekends
+        ? { on: 'weekend', ordinal, days: named.classToks[0].days, ...(once ? { once: true as const } : {}) }
+        : { on: 'weekday', ordinal, weekdays: sortWeekdays(named.weekdays), asClass }
+    );
+  };
+  if (nthOfMonth.length > 0) {
+    // … with nothing left over, and nothing else beside them
+    if (!monthNamed || monthDays.length > 0 || yearDates.length > 0 || monthsFilter.length > 0 || everyOther || classCount !== null) return invalid;
+    if (iv && !(iv.unit === 'month' && (iv.n === 1 || iv.n === 12))) return invalid;
+    const dates: { month: number; spec: MonthDaySpec }[] = [];
+    for (const { month, days } of nthOfMonth) {
+      const specs = nthDays(days);
+      if (!specs) return invalid;
+      for (const spec of specs) if (!dates.some((d) => JSON.stringify(d) === JSON.stringify({ month, spec }))) dates.push({ month, spec });
+    }
+    return { kind: 'yearly', dates };
+  }
+  // (2026-12-30) "friday of the month", "once on a weekend of the month": which one? They were every Friday and once a weekend.
+  if (sawMonthWord && !iv && weekdays.length > 0 && wdOrdinals.length === 0) return invalid;
 
   // --- FORK (2026-11-21): a class of days counted, or once per period ------------------
   const onlyClass =
@@ -820,16 +879,9 @@ function readCalendar(toks: Tok[], text: string): RotationRule | null {
         }
         return { kind: 'weekly', everyWeeks: only, weekdays: sortWeekdays(weekdays) };
       }
-      // "First weekend of the month" is its two days, "first weekend day" one of them. (Until 2026-12-28 both were read
-      // as the first weekend DAY, and "second weekend" as the first one's Sunday; until 2026-12-30 it was refused.)
-      const weekends = classToks.some((c) => c.which === 'weekend') && !/week[\s-]?end[\s-]+days?\b/i.test(text);
-      if (weekends && (namedWeekday || classToks.some((c) => c.which !== 'weekend'))) return invalid; // "first weekend and monday"
-      const specs: MonthDaySpec[] = wdOrdinals.map((ordinal) =>
-        weekends
-          ? { on: 'weekend', ordinal, days: classToks[0].days, ...(once ? { once: true as const } : {}) }
-          : { on: 'weekday', ordinal, weekdays: sortWeekdays(weekdays), asClass }
-      );
-      if (monthsFilter.length > 0) {
+      const specs = nthDays({ ordinals: wdOrdinals, weekdays, classToks, weekdayClass, namedWeekday });
+      if (!specs) return invalid;
+      if (monthsFilter.length > 0) { // "january: first monday"
         if (iv && !(iv.unit === 'month' && (iv.n === 1 || iv.n === 12))) return invalid;
         return {
           kind: 'yearly',
@@ -1001,10 +1053,33 @@ export interface NextRotation {
   days: number;
 }
 
+/** Entries that neither review an item nor move its date. */
+const DATELESS_ENTRIES = new Set(['priorityChange', 'importedRep', 'movedRep']);
+
+/**
+ * FORK (2026-12-30): the date from which a rule that skips weeks or months counts: the due date the item had before the days
+ * that were picked once. "Every 2 weeks on monday", pulled forward to a Wednesday in the table and reviewed there, came back
+ * on the Monday of the week in between, and stayed in those weeks. An entry with `keepsInterval` holds, as `scheduled`, the
+ * date it moved the item away from; a Skip to another day, which writes no entry, leaves it as `skippedFrom` on the last one.
+ */
+export function rhythmDate(
+  due: number,
+  history: { scheduled?: number; keepsInterval?: boolean; skippedFrom?: number; eventType?: string }[] = []
+): number {
+  let from = due;
+  for (const entry of [...history].reverse()) {
+    if (typeof entry?.skippedFrom === 'number') from = entry.skippedFrom;
+    if (DATELESS_ENTRIES.has(entry?.eventType ?? '')) continue;
+    if (!entry?.keepsInterval || typeof entry.scheduled !== 'number') break;
+    from = entry.scheduled;
+  }
+  return from;
+}
+
 /**
  * When an item reviewed at `now` comes back under `rule`.
  *
- * `due` is the item's current due date; a rule that skips weeks or months counts them from
+ * `due` is the item's current due date (as rhythmDate gives it); a rule that skips weeks or months counts them from
  * it (see the header). Null for `none` and `invalid` — the scheduler decides then.
  */
 export function nextRotationDate(rule: RotationRule, now: number, due?: number | null): NextRotation | null {
@@ -1071,6 +1146,15 @@ export function nextRotationDate(rule: RotationRule, now: number, due?: number |
   }
 }
 
+/** FORK (2026-12-30): what Next gives this item at `now` by its Rotation. Null: the scheduler decides. */
+export function nextByRotation(
+  item: { rotation?: string | null; nextRepDate: number; history?: Parameters<typeof rhythmDate>[1] | null },
+  weekend: RotationOptions['weekend'],
+  now = Date.now()
+): NextRotation | null {
+  return nextRotationDate(parseRotation(item.rotation, { weekend }), now, rhythmDate(item.nextRepDate, item.history ?? []));
+}
+
 /** N calendar months after `day`; a day the month lacks (the 31st in April) is its last. */
 function addMonths(day: Ymd, months: number): Ymd {
   const target = day.y * 12 + day.m + months;
@@ -1132,6 +1216,20 @@ function monthDayText(spec: MonthDaySpec, classes: WeekClasses): string {
 }
 
 /**
+ * The days of one month. (2026-12-30) Several of several days, "first and third mon and fri", as they are written: "1st Mon,
+ * Fri, 3rd Mon, Fri" reads as something else.
+ */
+function monthDaysText(specs: MonthDaySpec[], classes: WeekClasses, of = ''): string {
+  const named = (spec: MonthDaySpec) => (spec.on === 'weekday' && !spec.asClass && spec.weekdays.length > 1 ? setKey(spec.weekdays) : null);
+  const [first] = specs;
+  if (specs.length > 1 && first.on === 'weekday' && named(first) && specs.every((spec) => named(spec) === named(first))) {
+    const ordinals = specs.map((spec) => ordinalText((spec as typeof first).ordinal));
+    return `${ordinals.join(', ')} ${first.weekdays.map((d) => WEEKDAY_NAMES[d]).join(', ')}${of}`;
+  }
+  return specs.map((spec) => monthDayText(spec, classes) + of).join(', ');
+}
+
+/**
  * The rule in a few words, as the plugin understood it: "every Sun", "weekdays",
  * "every 2 weeks on Mon", "1st of the month", "1st Sat of the month", "every 5 days".
  * Empty for `none` and `invalid`. `options.weekend` as for parseRotation: a set of days is
@@ -1156,7 +1254,7 @@ export function describeRotation(rule: RotationRule, options?: RotationOptions):
           : `once every ${rule.everyWeeks} weekends`;
       }
       const set = weekdaySetText(rule.weekdays, classes);
-      if (rule.weekdays.length === 7) return rule.everyWeeks === 1 ? 'every day' : `daily, every ${rule.everyWeeks} weeks`;
+      if (rule.weekdays.length === 7 && rule.everyWeeks === 1) return 'every day';
       if (rule.everyWeeks > 1) return `every ${rule.everyWeeks} weeks on ${set}`;
       return set === 'weekdays' || set === 'weekends' ? set : `every ${set}`;
     }
@@ -1172,14 +1270,16 @@ export function describeRotation(rule: RotationRule, options?: RotationOptions):
           ? rule.months === 1 ? 'once a month' : `once every ${rule.months} months`
           : rule.days === 1 ? 'once a day' : rule.days === 7 ? 'once a week' : rule.days === 14 ? 'once a fortnight' : rule.days % 7 === 0 ? `once every ${rule.days / 7} weeks` : `once every ${rule.days} days`;
       const set = weekdaySetText(rule.weekdays, classes);
+      // (2026-12-30) "Once a week, on a weekend day" is once a weekend when it is read: by their names, with a length in weeks.
+      const inWeeks = rule.months === 0 && rule.days % 7 === 0;
       const on =
-        set === 'weekdays' ? 'a weekday' : set === 'weekends' ? 'a weekend day' : orList(rule.weekdays.map((d) => WEEKDAY_NAMES[d]));
+        set === 'weekdays' ? 'a weekday' : set === 'weekends' && !inWeeks ? 'a weekend day' : orList(rule.weekdays.map((d) => WEEKDAY_NAMES[d]));
       return `${span}, on ${on}`;
     }
     case 'monthly': {
       // "once" stands for one weekend only (parseCalendar), so it goes in front of the whole
       const once = rule.days.some((d) => d.on === 'weekend' && d.once) ? 'once on the ' : '';
-      const days = once + rule.days.map((d) => monthDayText(d, classes)).join(', ');
+      const days = once + monthDaysText(rule.days, classes);
       if (rule.everyMonths === 1) return `${days} of the month`;
       return rule.everyMonths % 12 === 0
         ? `${days}, ${plural(rule.everyMonths / 12, 'year')}`
@@ -1189,10 +1289,17 @@ export function describeRotation(rule: RotationRule, options?: RotationOptions):
       return (
         (rule.dates.some(({ spec }) => spec.on === 'weekend' && spec.once) ? 'once on the ' : 'every ') +
         rule.dates
-          .map(({ month, spec }) =>
-            spec.on === 'date'
-              ? `${spec.day === 'last' ? 'last day of' : spec.day} ${MONTH_NAMES[month]}`
-              : `${monthDayText(spec, classes)} of ${MONTH_NAMES[month]}`
+          // those of one month together, for monthDaysText
+          .reduce<{ month: number; specs: MonthDaySpec[] }[]>((groups, { month, spec }) => {
+            const last = groups[groups.length - 1];
+            if (last?.month === month) last.specs.push(spec);
+            else groups.push({ month, specs: [spec] });
+            return groups;
+          }, [])
+          .map(({ month, specs }) =>
+            specs[0].on === 'date'
+              ? specs.map((spec) => `${spec.on === 'date' && spec.day !== 'last' ? spec.day : 'last day of'} ${MONTH_NAMES[month]}`).join(', ')
+              : monthDaysText(specs, classes, ` of ${MONTH_NAMES[month]}`)
           )
           .join(', ')
       );

@@ -289,7 +289,8 @@ export async function getNextSpacingDateForRem(
  */
 /**
  * FORK (2026-11-15, review 3 #2): `history` with the entries that are in the slot now but not in
- * `history` and are newer than every entry it took from the slot (all but its last). Each goes
+ * `history`, whatever their date (2026-12-30: a review made on the phone, older than what the caller
+ * had read, was written over when it synced in while Next was saved). Each goes to its place by date,
  * before the caller's last entry when it is older than that entry, after it otherwise — and then
  * the new last entry carries the next-rep stamp, the invariant `getIncrementalRemFromRem` falls
  * back on. Never throws: a slot it cannot read changes nothing.
@@ -316,17 +317,19 @@ function keepWhatWasWrittenMeanwhile(
       return [...history.slice(0, -1), { ...newest, notes }];
     }
     const known = new Set(history.map((e) => `${e?.eventType ?? ''}|${e?.date}`));
-    const readNewest = history
-      .slice(0, -1)
-      .reduce((max, e) => (typeof e?.date === 'number' && e.date > max ? e.date : max), -Infinity);
     const meanwhile = (parsed as IncrementalRep[]).filter(
-      (e) => typeof e?.date === 'number' && e.date > readNewest && !known.has(`${e.eventType ?? ''}|${e.date}`)
+      (e) => typeof e?.date === 'number' && !known.has(`${e.eventType ?? ''}|${e.date}`)
     );
     if (meanwhile.length === 0) return history;
     const last = history[history.length - 1] as IncrementalRep | undefined;
     const before = meanwhile.filter((e) => !!last && e.date <= last.date);
     const after = meanwhile.filter((e) => !last || e.date > last.date);
-    const merged = [...history.slice(0, -1), ...before, ...(last ? [last] : []), ...after];
+    const older = history.slice(0, -1);
+    for (const e of before) {
+      const newer = older.findIndex((x) => x?.date > e.date);
+      older.splice(newer < 0 ? older.length : newer, 0, e);
+    }
+    const merged = [...older, ...(last ? [last] : []), ...after];
     if (after.length > 0) {
       merged[merged.length - 1] = { ...merged[merged.length - 1], nextRepMs: newNextRepDate };
     }
@@ -389,8 +392,8 @@ export async function updateSRSDataForRem(
   // this same slot (priorityChangeHistory, for the warm-start cache), from another frame or a
   // tracker drain, and a review writes back the history it read before — so a priority change
   // made a moment before Next was wiped from the history. The slot is read again just before
-  // the write, and markers the caller's history lacks and that are newer than everything it
-  // read are put back. What remains is a write landing inside this one round trip. (Every
+  // the write, and entries the caller's history lacks are put back. What remains is a write
+  // landing inside this one round trip. (Every
   // caller adds to the history it read; the Repetition History popup's deletions are written
   // by its own `persist`, not here, so nothing deleted on purpose comes back.)
   // (2026-12-26) The date is read with it: both are put back when one of the writes below fails.
