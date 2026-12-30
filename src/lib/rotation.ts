@@ -11,7 +11,8 @@
 //  - CALENDAR rules, which name the days an item comes back on:
 //    "sunday", "mon, wed, fri", "weekdays", "weekends", "every 2 weeks on monday",
 //    "every other friday", "1st", "every 1st of the month", "1st and 15th",
-//    "last day of the month", "first saturday of the month", "last friday",
+//    "last day of the month", "first saturday of the month", "last friday", "first weekend of
+//    the month" (2026-12-30, owner request; both its days, or its first with "once"),
 //    "last weekday of the month", "every 3 months on the 1st", "3 march".
 //    The next date is the first such day AFTER the day of the review.
 //
@@ -67,7 +68,14 @@ export type MonthDaySpec =
    * weekday" is the first day that is any of the weekdays (Mon–Fri; Sun–Thu with a Friday and
    * Saturday weekend), not the first Monday, first Tuesday, ….
    */
-  | { on: 'weekday'; ordinal: DayOrdinal; weekdays: number[]; asClass: boolean };
+  | { on: 'weekday'; ordinal: DayOrdinal; weekdays: number[]; asClass: boolean }
+  /**
+   * FORK (2026-12-30, owner request): the month's nth (or last) weekend. Both its days, `days` as the setting has them;
+   * with `once` ("once on the first weekend of the month") the first of them. Only the month's own days make its
+   * weekends: one that starts on a Sunday has that Sunday alone as its first (owner: "make it count the sunday as the
+   * first weekend if the month start on a sunday"), and one that ends on a Saturday that Saturday as its last.
+   */
+  | { on: 'weekend'; ordinal: DayOrdinal; days: number[]; once?: true };
 
 export type RotationRule =
   /** Nothing written, or "default": the scheduler decides. */
@@ -278,9 +286,9 @@ function normalise(text: string): string {
     .replace(/\bbi-?weekly\b/g, 'biweekly')
     .replace(/\bbi-?monthly\b/g, 'bimonthly')
     .replace(/\bevery\s?day\b/g, 'daily')
-    .replace(/\b(?:end[\s-]of[\s-](?:the[\s-]|each[\s-]|every[\s-])?month|month[\s-]end|eom)\b/g, 'lastday')
     .replace(/\b(?:work(?:ing)?|business|week)[\s-]?days?\b/g, 'weekdays')
-    .replace(/\bweek[\s-]?ends?(?:\s+days?)?\b/g, 'weekends')
+    .replace(/\bweek[\s-]?ends?(?:\s+days?)?\b/g, 'weekends') // before the next, or "first week-end of the month" ends it
+    .replace(/\b(?:end[\s-]of[\s-](?:the[\s-]|each[\s-]|every[\s-])?month|month[\s-]end|eom)\b/g, 'lastday')
     .replace(/(\d)\s+(st|nd|rd|th)\b/g, '$1$2')
     .replace(/([a-z])\s*-\s*([a-z])/g, '$1 to $2') // "mon-fri"
     .replace(/\s+/g, ' ')
@@ -451,7 +459,8 @@ function parseCalendar(toks: Tok[], text: string): RotationRule | null {
 
 /** How many days a rule names in each of its periods: a week (or N), a month (or N), a year. */
 function daysPerPeriod(rule: RotationRule): number {
-  const specDays = (spec: MonthDaySpec) => (spec.on === 'date' || spec.asClass ? 1 : spec.weekdays.length);
+  const specDays = (spec: MonthDaySpec) =>
+    spec.on === 'date' ? 1 : spec.on === 'weekend' ? (spec.once ? 1 : 2) : spec.asClass ? 1 : spec.weekdays.length;
   switch (rule.kind) {
     case 'weekly':
       return rule.weekend ? 1 : rule.weekdays.length;
@@ -811,15 +820,15 @@ function readCalendar(toks: Tok[], text: string): RotationRule | null {
         }
         return { kind: 'weekly', everyWeeks: only, weekdays: sortWeekdays(weekdays) };
       }
-      // (2026-12-28) "first weekend of the month" means its two days, and no rule here is that; it was read as the first
-      // weekend DAY, and "second weekend" as the first one's Sunday. "First weekend day" is one day, and stays.
-      if (classToks.some((c) => c.which === 'weekend') && !/week[\s-]?end[\s-]+days?\b/i.test(text)) return invalid;
-      const specs: MonthDaySpec[] = wdOrdinals.map((ordinal) => ({
-        on: 'weekday',
-        ordinal,
-        weekdays: sortWeekdays(weekdays),
-        asClass,
-      }));
+      // "First weekend of the month" is its two days, "first weekend day" one of them. (Until 2026-12-28 both were read
+      // as the first weekend DAY, and "second weekend" as the first one's Sunday; until 2026-12-30 it was refused.)
+      const weekends = classToks.some((c) => c.which === 'weekend') && !/week[\s-]?end[\s-]+days?\b/i.test(text);
+      if (weekends && (namedWeekday || classToks.some((c) => c.which !== 'weekend'))) return invalid; // "first weekend and monday"
+      const specs: MonthDaySpec[] = wdOrdinals.map((ordinal) =>
+        weekends
+          ? { on: 'weekend', ordinal, days: classToks[0].days, ...(once ? { once: true as const } : {}) }
+          : { on: 'weekday', ordinal, weekdays: sortWeekdays(weekdays), asClass }
+      );
       if (monthsFilter.length > 0) {
         if (iv && !(iv.unit === 'month' && (iv.n === 1 || iv.n === 12))) return invalid;
         return {
@@ -926,6 +935,17 @@ const weekIndex = (n: number): number => Math.floor((n + 3) / 7);
 const monthIndex = (x: Ymd): number => x.y * 12 + x.m;
 const daysInMonth = (y: number, m: number): number => new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
 
+/** The weekends of `x`'s month, each as the days of the month in it: one that is cut by the month's start or end has one. */
+function weekendsOfMonth(x: Ymd, [first, second]: number[]): number[][] {
+  const weekends: number[][] = [];
+  const last = daysInMonth(x.y, x.m);
+  for (let d = 1, n = dayNumber({ ...x, d: 1 }); d <= last; d++, n++) {
+    if (weekdayOf(n) === first || (weekdayOf(n) === second && d === 1)) weekends.push([d]);
+    else if (weekdayOf(n) === second) weekends[weekends.length - 1].push(d);
+  }
+  return weekends;
+}
+
 function matchesMonthDay(spec: MonthDaySpec, x: Ymd): boolean {
   const last = daysInMonth(x.y, x.m);
   if (spec.on === 'date') {
@@ -933,6 +953,13 @@ function matchesMonthDay(spec: MonthDaySpec, x: Ymd): boolean {
     return x.d === spec.day || (spec.day > last && x.d === last);
   }
   const n = dayNumber(x);
+  if (spec.on === 'weekend') {
+    if (!spec.days.includes(weekdayOf(n))) return false;
+    const weekends = weekendsOfMonth(x, spec.days);
+    const at = spec.ordinal === 'last' ? weekends.length - 1 : spec.ordinal === 'penultimate' ? weekends.length - 2 : spec.ordinal - 1;
+    const days = weekends[at] ?? []; // not every month has a fifth
+    return spec.once ? days[0] === x.d : days.includes(x.d);
+  }
   if (!spec.weekdays.includes(weekdayOf(n))) return false;
   if (!spec.asClass) {
     // The nth Monday: its day of the month says which one it is.
@@ -1089,14 +1116,18 @@ function weekdaySetText(days: number[], classes: WeekClasses): string {
 
 function monthDayText(spec: MonthDaySpec, classes: WeekClasses): string {
   if (spec.on === 'date') return spec.day === 'last' ? 'last day' : ordinalText(spec.day);
+  if (spec.on === 'weekend') return `${ordinalText(spec.ordinal)} weekend`;
   const key = setKey(spec.weekdays);
-  const group = spec.asClass
-    ? key === setKey(classes.weekdays)
-      ? 'weekday'
-      : key === setKey(classes.weekend)
-      ? 'weekend day'
-      : weekdaySetText(spec.weekdays, classes)
-    : weekdaySetText(spec.weekdays, classes);
+  // (2026-12-30) Days that were named are shown by name: "first sat and sun" is no weekend (in a month that starts on a
+  // Sunday they are six days apart) and "1st weekends of the month", as it was shown, would be another rule.
+  const names = spec.weekdays.map((d) => WEEKDAY_NAMES[d]).join(', ');
+  const group = !spec.asClass
+    ? names
+    : key === setKey(classes.weekdays)
+    ? 'weekday'
+    : key === setKey(classes.weekend)
+    ? 'weekend day'
+    : names;
   return `${ordinalText(spec.ordinal)} ${group}`;
 }
 
@@ -1146,7 +1177,9 @@ export function describeRotation(rule: RotationRule, options?: RotationOptions):
       return `${span}, on ${on}`;
     }
     case 'monthly': {
-      const days = rule.days.map((d) => monthDayText(d, classes)).join(', ');
+      // "once" stands for one weekend only (parseCalendar), so it goes in front of the whole
+      const once = rule.days.some((d) => d.on === 'weekend' && d.once) ? 'once on the ' : '';
+      const days = once + rule.days.map((d) => monthDayText(d, classes)).join(', ');
       if (rule.everyMonths === 1) return `${days} of the month`;
       return rule.everyMonths % 12 === 0
         ? `${days}, ${plural(rule.everyMonths / 12, 'year')}`
@@ -1154,7 +1187,7 @@ export function describeRotation(rule: RotationRule, options?: RotationOptions):
     }
     case 'yearly':
       return (
-        'every ' +
+        (rule.dates.some(({ spec }) => spec.on === 'weekend' && spec.once) ? 'once on the ' : 'every ') +
         rule.dates
           .map(({ month, spec }) =>
             spec.on === 'date'
@@ -1170,7 +1203,8 @@ export function describeRotation(rule: RotationRule, options?: RotationOptions):
 export const ROTATION_HELP =
   'Rotation was not understood. Examples: 5 days · 2 weeks · sunday · mon, wed, fri · weekdays · weekends · ' +
   'every 2 weekdays · once a week on weekdays · once on a weekend · ' +
-  'every 2 weeks on monday · 1st · 1st and 15th · last day of the month · first saturday of the month · 3 march. ' +
+  'every 2 weeks on monday · 1st · 1st and 15th · last day of the month · first saturday of the month · ' +
+  'first weekend of the month · 3 march. ' +
   'Leave it empty (or "default") for the normal schedule.';
 
 /** The same for Next's hover tip, which has two lines of 60 characters (answer_buttons.tsx). */

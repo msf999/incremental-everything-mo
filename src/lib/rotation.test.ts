@@ -665,6 +665,107 @@ describe('rotationPeriodDays and rotationGroup (2026-11-24, the table)', () => {
   });
 });
 
+describe('a weekend of the month (2026-12-30, owner request)', () => {
+  const friSat = { weekend: 'friday-saturday' as const };
+  /** The next `n` days it comes back on, each reviewed on its day at 21:30; from 30 December 2026. */
+  const days = (text: string, n: number, o: { from?: number; weekend?: typeof friSat } = {}) => {
+    const rule = parseRotation(text, o.weekend);
+    const out: string[] = [];
+    let now = o.from ?? at(2026, 12, 30);
+    for (let i = 0; i < n; i++) {
+      const next = nextRotationDate(rule, now, now);
+      if (!next) return ['none'];
+      now = next.date;
+      out.push(ymd(now).slice(2));
+    }
+    return out;
+  };
+
+  it('is both its days', () => {
+    for (const t of ['first weekend of the month', '1st weekend of the month', 'first weekend of every month', 'every first weekend', 'the first week-end of each month', 'on the first weekend']) {
+      assert.deepEqual(days(t, 6), ['27-01-02', '27-01-03', '27-02-06', '27-02-07', '27-03-06', '27-03-07'], t);
+      assert.equal(says(t), '1st weekend of the month', t);
+    }
+  });
+
+  it('is its first day with "once"', () => {
+    for (const t of ['once on the first weekend of the month', 'first weekend of the month once', 'once a month on the first weekend']) {
+      assert.deepEqual(days(t, 4), ['27-01-02', '27-02-06', '27-03-06', '27-04-03'], t);
+      assert.equal(says(t), 'once on the 1st weekend of the month', t);
+    }
+  });
+
+  // Owner: "make it count the sunday as the first weekend if the month start on a sunday". August 2027 does; July ends on
+  // a Saturday.
+  it('is that Sunday alone in a month that starts on a Sunday, and the second is the one after it', () => {
+    const july = { from: at(2027, 7, 20) };
+    assert.deepEqual(days('first weekend of the month', 3, july), ['27-08-01', '27-09-04', '27-09-05']);
+    assert.deepEqual(days('once on the first weekend of the month', 2, july), ['27-08-01', '27-09-04']);
+    assert.deepEqual(days('second weekend of the month', 3, july), ['27-08-07', '27-08-08', '27-09-11']);
+  });
+
+  it('is that Saturday alone, as the last, in a month that ends on a Saturday', () => {
+    assert.deepEqual(days('last weekend of the month', 4, { from: at(2027, 7, 26) }), ['27-07-31', '27-08-28', '27-08-29', '27-09-25']);
+    assert.deepEqual(days('second last weekend of the month', 2, { from: at(2027, 7, 20) }), ['27-07-24', '27-07-25']);
+  });
+
+  it('can be any of the five, several, of some months or of one', () => {
+    assert.deepEqual(days('first and third weekend of the month', 5), ['27-01-02', '27-01-03', '27-01-16', '27-01-17', '27-02-06']);
+    assert.equal(says('first and third weekend of the month'), '1st weekend, 3rd weekend of the month');
+    assert.deepEqual(days('fifth weekend of the month', 3), ['27-01-30', '27-01-31', '27-05-29']); // not every month has one
+    assert.deepEqual(days('first weekend of every 3 months', 4), ['27-01-02', '27-01-03', '27-04-03', '27-04-04']);
+    assert.equal(says('first weekend of every 3 months'), '1st weekend, every 3 months');
+    assert.deepEqual(days('first weekend of january', 3), ['27-01-02', '27-01-03', '28-01-01']);
+    assert.equal(says('first weekend of january'), 'every 1st weekend of Jan');
+    assert.equal(says('once on the first weekend of january'), 'once on the 1st weekend of Jan');
+  });
+
+  it('without "of the month", every second or third one is counted in weeks, as every second tuesday is', () => {
+    assert.equal(says('every second weekend'), 'every 2 weeks on weekends');
+    assert.equal(says('every second weekend of the month'), '2nd weekend of the month');
+  });
+
+  it('is Friday and Saturday where the setting says so; a month that starts on a Saturday has that one', () => {
+    assert.deepEqual(days('first weekend of the month', 4, { weekend: friSat }), ['27-01-01', '27-01-02', '27-02-05', '27-02-06']);
+    assert.deepEqual(days('first weekend of the month', 3, { weekend: friSat, from: at(2027, 4, 20) }), ['27-05-01', '27-06-04', '27-06-05']);
+    assert.equal(describeRotation(parseRotation('first weekend of the month', friSat), friSat), '1st weekend of the month');
+  });
+
+  it('comes round whatever day it is reviewed on, also late', () => {
+    assert.equal(lands('first weekend of the month', at(2027, 1, 2), at(2027, 1, 2)), '2027-01-03'); // Saturday: the Sunday
+    assert.equal(lands('first weekend of the month', at(2027, 1, 3), at(2027, 1, 3)), '2027-02-06');
+    assert.equal(lands('first weekend of the month', at(2027, 1, 13), at(2027, 1, 2)), '2027-02-06');
+    assert.equal(lands('once on the first weekend of the month', at(2027, 1, 3), at(2027, 1, 2)), '2027-02-06'); // done on the Sunday
+  });
+
+  it('"once" with two weekends in a month is not understood, as with any two days', () => {
+    for (const t of ['once on the first and third weekend of the month', 'once a month on the first and last weekend']) assert.equal(kind(t), 'invalid', t);
+  });
+
+  it('is counted by the table as two days a month, or one', () => {
+    assert.equal(rotationPeriodDays(parseRotation('first weekend of the month'))!.toFixed(1), '15.2');
+    assert.equal(rotationPeriodDays(parseRotation('once on the first weekend of the month'))!.toFixed(1), '30.4');
+    assert.equal(rotationGroup(parseRotation('first weekend of the month')), 'month');
+  });
+
+  it('is no other rule when it is read back as it is shown; nor are days that were named', () => {
+    for (const t of [
+      'first weekend of the month', 'once on the first weekend of the month', 'last weekend of the month', 'second last weekend of the month',
+      'first and third weekend of the month', 'first weekend of every 3 months', 'once on the first weekend of every 3 months',
+      'first weekend of january', 'once on the last weekend of june', 'first weekend day of the month',
+      // These two were shown as "1st weekends of the month" and "1st weekdays of the month".
+      'first saturday and sunday of the month', 'first mon, tue, wed, thu and fri of the month', 'first sat and sun of january',
+    ]) {
+      for (const o of [undefined, friSat]) {
+        const rule = parseRotation(t, o);
+        assert.notEqual(rule.kind, 'invalid', t);
+        assert.deepEqual(parseRotation(describeRotation(rule, o), o), rule, `${t} → ${describeRotation(rule, o)}`);
+      }
+    }
+    assert.equal(says('first saturday and sunday of the month'), '1st Sat, Sun of the month');
+  });
+});
+
 describe('the help for a Rotation that was not understood', () => {
   it('gives only examples that are understood', () => {
     for (const help of [ROTATION_HELP, ROTATION_HELP_SHORT]) {
@@ -714,8 +815,8 @@ describe('texts that were taken for another rule (2026-12-28, the second review)
     assert.equal(words('every second friday'), 'every 2 weeks on Fri');
   });
 
-  it('a weekend of the month is two days, and no rule is that; a weekend day is one', () => {
-    refused('first weekend of the month', 'second weekend', 'last weekend of the month', 'first monday and first weekend');
+  it('a weekend day of the month is one day, unlike a weekend; and a weekend beside another day is not understood', () => {
+    refused('first monday and first weekend', 'first weekend and monday', 'first weekday and weekend of the month');
     assert.deepEqual(series('first weekend day of the month', 1), ['Sat Dec 05']);
   });
 
