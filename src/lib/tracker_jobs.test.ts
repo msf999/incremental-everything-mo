@@ -13,8 +13,8 @@ for (const k of ['SelectionType', 'RICH_TEXT_FORMATTING', 'SetRemType', 'Propert
   if (!sdk[k]) sdk[k] = names;
 const C = require('./consts') as typeof import('./consts');
 
-/** Reschedules two items; RemNote refuses the call `refuse`, once, at the first. (The save itself finds no slots here.) */
-const run = async (refuse?: string) => {
+/** Reschedules two items; RemNote refuses the `nth` call `refuse` from the first on. (The save itself finds no slots here.) */
+const run = async (refuse?: string, nth = 1) => {
   const w = makeWorld({ items: [due('a', 1), due('b', 2)], docs: {} });
   require('../register/tracker').registerIncrementalRemTracker(w.plugin);
   require('./notice').registerNoticeHost(w.plugin);
@@ -25,14 +25,14 @@ const run = async (refuse?: string) => {
     await pass(20_000);
   };
   let n = 0;
-  if (refuse) w.refuse = (call: string) => call === refuse && ++n === 1;
+  if (refuse) w.refuse = (call: string) => call === refuse && ++n === nth;
   await reschedule('a');
   await reschedule('b'); // nothing is refused any more
   let states: string[] = [];
   void Promise.all(['a', 'b'].map((id) => reviewJobStateFor(w.plugin, id))).then((s) => (states = s));
   await pass(100);
   return {
-    refused: Math.min(n, 1),
+    refused: n >= nth ? 1 : 0,
     waiting: (w.session.get(C.pendingReviewJobQueueKey) ?? []).length,
     states,
     said: (w.session.get(C.noticesKey) ?? []).map((x: any) => x.message),
@@ -50,25 +50,63 @@ describe('a Reschedule is taken up', () => {
   for (const call of [
     `get ${C.pendingReviewJobQueueKey}`, `set ${C.pendingReviewJobQueueKey}`, 'set plugin_operation_active', `get ${C.noticesKey}`, `set ${C.noticesKey}`,
   ]) {
-    it(`and so is the next one, when RemNote refuses “${call}” once`, async () => assert.deepEqual(await run(call), taken(1)));
+    // (2026-12-30) Whichever of its calls: the first is that of the function that hands the job over, which has tries of
+    // its own. With the tracker's put back to `plugin.track` only the later ones notice.
+    for (const nth of [1, 2, 3, 4, 5, 6])
+      it(`and so is the next one, when RemNote refuses “${call}”, call no. ${nth}`, async () => {
+        const r = await run(call, nth);
+        if (nth === 1) assert.equal(r.refused, 1);
+        assert.deepEqual(r, taken(r.refused));
+      });
   }
 });
 
-describe('Dismiss in the queue’s answer row', () => {
-  it('is looked after by the hidden frame: the row’s own is gone before RemNote has answered', async () => {
-    const w = makeWorld({ items: [due('a', 1)], docs: {} });
-    const removed: string[] = [];
-    w.plugin.rem.findOne = async (id: string) => ({
-      _id: id, hasPowerup: async () => true, removePowerup: async (code: string) => void removed.push(code), text: [id],
-      getPowerupProperty: async () => '', getPowerupPropertyAsRichText: async () => [],
+describe('a dismissal is taken up (the button, Opt+X, Dismiss Rem, Remove from Queue)', () => {
+  it('each of two in quick succession; one whose tag RemNote does not take off is said, and stays on the list', async () => {
+    const w = makeWorld({ items: [due('a', 1), due('b', 2)], docs: {} });
+    const tags: Record<string, Set<string>> = { a: new Set([C.powerupCode]), b: new Set([C.powerupCode]) };
+    w.plugin.rem.findOne = async (id: string) => tags[id] && ({
+      _id: id, text: [id], parent: null, getSources: async () => [], getTagRems: async () => [],
+      hasPowerup: async (code: string) => tags[id].has(code), addPowerup: async (code: string) => void tags[id].add(code),
+      removePowerup: async (code: string) => { if (id === 'a') throw new Error('Plugin Error: refused'); tags[id].delete(code); },
+      getPowerupProperty: async () => '', getPowerupPropertyAsRichText: async () => [], setPowerupProperty: async () => undefined,
     });
     require('../register/tracker').registerIncrementalRemTracker(w.plugin);
+    require('./notice').registerNoticeHost(w.plugin);
     await pass(5000);
-    for (const remId of ['a', 'b']) {
-      void w.plugin.storage.setSession(C.queueDismissalKey, { remId, name: remId, at: Date.now() });
-      await pass(300);
+    const { enqueueReviewJob, newReviewJobId } = require('./incremental_rem/review_jobs');
+    for (const id of ['a', 'b']) {
+      void enqueueReviewJob(w.plugin, { id: newReviewJobId(id), kind: 'dismiss', remId: id, rep: { reviewTimeSeconds: 1 }, confirmedAt: Date.now(), cardPriorityInheritance: false });
+      await pass(20); // while the first is being carried out
     }
-    await pass(5000);
-    assert.deepEqual([removed, w.session.get(C.queueDismissalKey) ?? null], [[C.powerupCode, C.powerupCode], null]);
+    await pass(20_000);
+    const said = (w.session.get(C.noticesKey) ?? []).map((x: any) => `${x.title}: ${x.message}`);
+    const listed = (w.session.get(C.allIncrementalRemKey) ?? w.session.get(C.allIncrementalRemSlimKey)).map((r: any) => r.remId);
+    assert.deepEqual([tags.a.has(C.powerupCode), [...tags.b], said, listed.includes('a'), listed.includes('b')],
+      [true, [C.dismissedPowerupCode], ['Dismissal not saved: "a" could not be dismissed.'], true, false]);
   });
+});
+
+describe('the load of the list, refused once at the start', () => {
+  for (const [what, job] of [['nothing else going on', false], ['a job running when it is tried again', true]] as const)
+    it(`is made up for: ${what}`, async () => {
+      // (2026-12-30) It gave way to the job and was never tried again: no Incremental Rem in any queue until a restart.
+      const w = makeWorld({ items: [due('a', 1)], docs: {} });
+      const cache = require('./incremental_rem/cache'), jobs = require('./incremental_rem/review_jobs');
+      const real = [cache.loadIncrementalRemCache, jobs.runReviewJob];
+      const loads: string[] = [];
+      cache.loadIncrementalRemCache = async () => {
+        await new Promise((r) => setTimeout(r, 1000));
+        loads.push(loads.length ? 'loaded' : 'refused');
+        if (loads.length === 1) throw new Error('Plugin Error: refused');
+        return [];
+      };
+      jobs.runReviewJob = async () => { await new Promise((r) => setTimeout(r, 1500)); return {}; };
+      require('../register/tracker').registerIncrementalRemTracker(w.plugin);
+      await pass(900);
+      if (job) void jobs.enqueueReviewJob(w.plugin, { id: 'j', kind: 'reschedule', remId: 'a', intervalDays: 3, context: 'queue', reviewTimeSeconds: 1, confirmedAt: Date.now() });
+      await pass(10 * 60_000);
+      [cache.loadIncrementalRemCache, jobs.runReviewJob] = real;
+      assert.deepEqual(loads, ['refused', 'loaded']);
+    });
 });

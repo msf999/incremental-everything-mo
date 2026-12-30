@@ -547,7 +547,7 @@ export type QueueSlotSwap = {
   nonce: string;
   /** What to show now, or null when there is nothing else to put in this slot. */
   showRemId: string | null;
-  /** With null: RemNote already holds the only other one for its next slot, so move on to it. */
+  /** With null: the one RemNote holds for its next slot is to come, so move on to it (movesOnToHeld). */
   next?: boolean;
   /** With null: the queue had moved on before there was an answer (2026-12-26). */
   gone?: boolean;
@@ -555,6 +555,8 @@ export type QueueSlotSwap = {
   slots: Record<string, string>;
   /** What was set aside and has not come back yet, oldest first. */
   aside: string[];
+  /** The one the last round ended with, until it has come in this one, as its last (2026-12-30; asideAfter). */
+  roundEnd?: string | null;
 };
 // The slot on screen and the Rem it shows, written by the queue widget.
 export const queueSlotOnScreenKey = 'queue-slot-on-screen';
@@ -617,15 +619,6 @@ export const queueWidgetInstanceKey = 'queue-widget-instance';
 // FORK (2026-12-28): the last review jobs that could not be carried out ({ id, remId }[], written by the tracker), so
 // that the Rems Table takes a next date it had handed over off the row again (components/IncRemProperties.tsx).
 export const failedReviewJobsKey = 'failed-review-jobs';
-// FORK (2026-12-28): the item that Dismiss in the queue's answer row has just finished. The row's frame goes with the item,
-// so the hidden frame sees to it that the Incremental tag is off (finishQueueDismissal, lib/incremental_rem/review_jobs.ts).
-export const queueDismissalKey = 'queue-dismissal';
-export interface QueueDismissal {
-  remId: string;
-  /** For the notice. */
-  name: string;
-  at: number;
-}
 // FORK (2026-12-27): the small card on which Opt+X in the queue asks for its second press, and what it says
 // (lib/second_press.ts).
 export const SECOND_PRESS_FLOAT = 'second_press_float';

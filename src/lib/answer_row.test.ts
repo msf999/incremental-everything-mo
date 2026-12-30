@@ -4,10 +4,10 @@
  */
 process.env.WIDGET = 'answer_buttons';
 import { button, calls, click, dom, endsAfterwards, fire, mount, net, press, refuse, session, settled, sleep, tabs, text, type } from './sdk_test_draw';
-import { cached, ctx, fillCache, history, incRem, kb, nextDay, prop, dayId } from './sdk_test_draw_kb';
+import { ctx, fillCache, history, incRem, kb, nextDay, dayId } from './sdk_test_draw_kb';
 import { before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { allIncrementalRemKey, dismissedHistorySlotCode, dismissedPowerupCode, noticesKey, powerupCode, queueDismissalKey } from './consts';
+import { allIncrementalRemKey, currentIncRemKey, nextRepDateSlotCode, noticesKey, pendingReviewJobQueueKey, powerupCode, repHistorySlotCode } from './consts';
 
 const DAY = 86_400_000;
 let plugin: any;
@@ -29,8 +29,9 @@ describe('the answer row', () => {
   endsAfterwards();
   before(async () => {
     process.on('unhandledRejection', () => undefined); // a browser goes on
-    for (const id of ['first', 'dismiss', 'kept', 'list', 'stays', 'picker']) incRem(id, { text: [`item ${id}`] });
+    for (const id of ['first', 'dismiss', 'kept', 'list', 'stays', 'noted', 'picker', 'weeks', 'months']) incRem(id, { text: [`item ${id}`] });
     incRem('article', { text: ['An article https://example.org/article (OpenLink)'] });
+    incRem('essay', { text: ['An essay https://example.org/essay (OpenLink)'] });
     incRem('note', { text: ['An ordinary note'] });
     ctx.remId = 'first';
     // One read is refused while the row is being set up.
@@ -47,40 +48,28 @@ describe('the answer row', () => {
     assert.match(text(), /Previous.*Next.*Open.*Another/);
   });
 
-  it('Dismiss: a tag that RemNote does not take off is said, and the item is on the plugin’s list again', async () => {
-    // The row goes with the item, so the hidden frame looks after it; here, by hand.
-    const { finishQueueDismissal } = require('./incremental_rem/review_jobs');
-    const lookedAfter = () => finishQueueDismissal(plugin, session.get(queueDismissalKey));
+  it('Dismiss: handed to the hidden frame before the queue moves on, and nothing of it is written here', async () => {
+    // (2026-12-30) This frame goes with the queue: closed a moment after the press, it left the item with both tags, due.
     await show('dismiss');
-    const allow = refuse('rem.removePowerup', (a) => a.powerupCode === powerupCode);
-    await click(button(/Dismiss/));
-    await settled(400);
-    assert.deepEqual([kb.get('dismiss')!.powerups, !!cached('dismiss')], [[powerupCode, dismissedPowerupCode], false]);
-    await lookedAfter();
-    allow();
-    assert.deepEqual(said(), ['Not saved: “item dismiss” could not be dismissed: it is still incremental, and comes back.']);
-    assert.ok(cached('dismiss'));
-    // Pressed again, the sitting is kept once; a tag refused only then is off a second later, and nothing is said.
-    session.set(noticesKey, []);
-    let left = 1;
-    const allowAgain = refuse('rem.removePowerup', (a) => a.powerupCode === powerupCode && left-- > 0);
-    await click(button(/Dismiss/));
-    await settled(400);
-    await lookedAfter();
-    allowAgain();
-    const kinds = JSON.parse(prop('dismiss', dismissedHistorySlotCode, dismissedPowerupCode)![0]).map((h: any) => h.eventType ?? 'rep');
-    assert.deepEqual([kb.get('dismiss')!.powerups, kinds, said(), !!cached('dismiss')], [[dismissedPowerupCode], ['rep', 'rep', 'dismissed'], [], false]);
-    // An ordinary one: made incremental again right after it, the item keeps its tag.
-    kb.get('dismiss')!.powerups = [powerupCode];
-    await lookedAfter();
-    assert.deepEqual(kb.get('dismiss')!.powerups, [powerupCode]);
-  });
-
-  it('Dismiss: a history that RemNote does not take leaves the item as it was', async () => {
-    await show('kept');
-    const allow = refuse('rem.setPowerupProperty', (a) => a.powerupCode === dismissedPowerupCode);
     const from = calls.length;
     await click(button(/Dismiss/));
+    await settled(400);
+    const [job] = session.get(pendingReviewJobQueueKey);
+    assert.deepEqual([job.kind, job.remId, typeof job.rep.reviewTimeSeconds], ['dismiss', 'dismiss', 'number']);
+    const since = calls.slice(from);
+    const handedOver = since.findIndex((c) => c.method === 'storage.setSession' && c.args.key === pendingReviewJobQueueKey);
+    const moved = since.findIndex((c) => c.method === 'queue.removeCurrentCardFromQueue');
+    assert.ok(handedOver >= 0 && moved > handedOver, `handed over ${handedOver}, moved on ${moved}`);
+    assert.deepEqual([since.filter((c) => /^rem\.(add|remove|set)/.test(c.method)), movedOn(from), said()], [[], 1, []]);
+  });
+
+  it('Dismiss: a job that RemNote does not take leaves the item where it is, and that is said', async () => {
+    await show('kept');
+    session.set(pendingReviewJobQueueKey, null);
+    const allow = refuse('storage.setSession', (a) => a.key === pendingReviewJobQueueKey);
+    const from = calls.length;
+    await click(button(/Dismiss/));
+    await sleep(900); // it is tried three times
     await settled(400);
     allow();
     assert.deepEqual([kb.get('kept')!.powerups, history('kept').length, movedOn(from), said().length], [[powerupCode], 1, 0, 1]);
@@ -91,7 +80,7 @@ describe('the answer row', () => {
     const allow = refuse('storage.setSession', (a) => a.key === allIncrementalRemKey);
     const from = calls.length;
     await click(button(/^Next/));
-    await settled(500);
+    await settled(1000); // the list is tried three times
     allow();
     assert.deepEqual([history('list').length, movedOn(from), said()], [2, 1, []]);
   });
@@ -124,6 +113,54 @@ describe('the answer row', () => {
     await press(field, 'Enter');
     await settled(500);
     assert.equal(nextDay('picker'), dayId(Date.now() + 3 * DAY).slice(4));
+  });
+
+  for (const [id, unit, date] of [
+    ['weeks', 'week', () => new Date(Date.now() + 7 * DAY)],
+    ['months', 'month', () => { const d = new Date(); d.setMonth(d.getMonth() + 1); return d; }],
+  ] as const)
+    it(`… in ${unit}s too (2026-12-30: it said “1 ${unit}” and saved tomorrow)`, async () => {
+      await show(id);
+      await click(button(/Reschedule: pick a date/));
+      const field = dom.window.document.querySelector('input[type=number]') as HTMLInputElement;
+      await click(button(new RegExp(`^${unit}s`, 'i')));
+      await type(field, '');
+      assert.match(text(), new RegExp(`Next in 1 ${unit}`));
+      await press(field, 'Enter');
+      await settled(500);
+      assert.equal(nextDay(id), dayId(date().getTime()).slice(4));
+    });
+
+  it('the note field is not offered where nothing would save the note: on an item reviewed elsewhere (2026-12-30)', async () => {
+    await show('noted');
+    const field = () => dom.window.document.querySelector('input[placeholder^="Observation"]') as HTMLInputElement | null;
+    await click(button(/^Options|Options: priority/));
+    await click(button(/Review Note/));
+    await type(field(), 'half a thought');
+    const all = history('noted');
+    kb.get('noted')!.props![`${powerupCode}/${repHistorySlotCode}`] = [JSON.stringify([...all, { date: Date.now(), scheduled: Date.now(), interval: 5, nextRepMs: Date.now() + 5 * DAY }])];
+    kb.get('noted')!.props![`${powerupCode}/${nextRepDateSlotCode}`] = [{ i: 'q', _id: dayId(Date.now() + 5 * DAY) }];
+    await changed('noted');
+    assert.match(text(), /Already reviewed/);
+    assert.equal(!!field(), false); // the element itself in a message takes all the memory there is
+  });
+
+  it('Another: Open can be pressed again once it knows the links of the new item (2026-12-30)', async () => {
+    await show('note');
+    net.latency = 100; // the links take RemNote several calls more than the item itself
+    await click(button(/^Another/));
+    let request: any;
+    for (let i = 0; i < 400 && !(request = session.get('queue-swap-request'))?.nonce; i++) await sleep(5);
+    void plugin.storage.setSession('queue-slot-swap', { nonce: request.nonce, showRemId: 'essay', slots: { s1: 'essay' }, aside: ['note'] });
+    void plugin.storage.setSession(currentIncRemKey, 'essay'); // the queue widget draws it
+    for (let i = 0; i < 600 && !button(/^Open/)!.disabled; i++) await sleep(5);
+    for (let i = 0; i < 1000 && button(/^Open/)!.disabled; i++) await sleep(2);
+    const from = calls.length;
+    await click(button(/^Open/));
+    net.latency = 2;
+    await settled(600);
+    assert.deepEqual([tabs.opened, calls.slice(from).filter((c) => c.method === 'window.openRem').length], [['https://example.org/essay'], 0]);
+    tabs.opened.length = 0;
   });
 
   it('Open right after Another does not open the link of the item set aside', async () => {

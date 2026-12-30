@@ -14,6 +14,8 @@ import { transferPdfState } from '../pdf_state';
 import { entryCountsForStats, IncrementalRem, IncrementalRep } from '../incremental_rem/types'; // FORK (2026-12-26): the first; (2026-12-30) the second
 import { tryParseJson, getDailyDocReferenceForDate, sleep } from '../utils'; // FORK (2026-12-30): sleep
 import { readHistoryText } from '../history_slot'; // FORK (2026-12-28)
+import { isKnownIncRemId } from '../incremental_rem/cache'; // FORK (2026-12-30)
+import { untilAnswered } from '../track'; // FORK (2026-12-30)
 import { setPendingReviewNote, stampNoteAndContext } from '../history_notes'; // FORK (2026-12-26): the first
 
 /**
@@ -72,15 +74,28 @@ function keptMomentsAgo(kept: IncrementalRep[], history: IncrementalRep[]): bool
     const mark = kept[kept.length - 1];
     if (mark?.eventType !== 'dismissed' || Date.now() - mark.date > SAME_DISMISSAL_MS) return false;
     const known = new Set(kept.map(entryKey));
-    // All that may be new is the review that ends with this very press.
+    // All that may be new is the review that ends with this very press: it is written as a 'rep'. One by Next or by the
+    // date picker has no type at all, and is a review of its own (2026-12-30: taken for the press's, it was lost).
     return history.every((entry, i) => known.has(entryKey(entry)) ||
-        (i === history.length - 1 && (entry.eventType ?? 'rep') === 'rep' && entry.date > mark.date));
+        (i === history.length - 1 && entry.eventType === 'rep' && entry.date > mark.date));
 }
 
 /** FORK (2026-12-30, owner request): what a dismissed Rem goes back to when it is made incremental again. */
 export interface KeptProperties {
     rotation?: string;
     priority?: number;
+}
+
+/** Whether the last dismissal in `kept` was made with what the Rem has now. What could not be read counts as the same. */
+function sameProperties(kept: IncrementalRep[], has: KeptProperties): boolean {
+    const mark = [...kept].reverse().find((entry) => entry?.eventType === 'dismissed');
+    return (has.rotation ?? mark?.rotation) === mark?.rotation && (has.priority ?? mark?.priority) === mark?.priority;
+}
+
+/** Its history has gone to another Rem (Transfer Incremental Data to Parent), and the rest of that is not done yet. */
+async function isBeingTransferred(plugin: RNPlugin, remId: string): Promise<boolean> {
+    const transfers = (await plugin.storage.getSession<{ sourceId: string }[]>(pendingIncRemTransferTailKey)) || [];
+    return transfers.some((job) => job.sourceId === remId);
 }
 
 /** The plugin's own copy of a Rem: the last there is once its tag was taken off by hand, and the properties with it. */
@@ -95,7 +110,9 @@ async function listedCopy(plugin: RNPlugin, remId: string): Promise<IncrementalR
  */
 async function propertiesNow(plugin: RNPlugin, rem: PluginRem, listed?: IncrementalRem): Promise<KeptProperties> {
     try {
-        if (!listed && !(await rem.hasPowerup(powerupCode))) listed = await listedCopy(plugin, rem._id);
+        // (2026-12-30) Asked again when refused, like the two texts: without the answer nothing at all was kept.
+        const tagged = () => untilAnswered('whether the tag is on', async () => rem.hasPowerup(powerupCode), { tries: 3 });
+        if (!listed && !(await tagged())) listed = await listedCopy(plugin, rem._id);
         if (listed) {
             return {
                 ...(listed.rotation?.trim() ? { rotation: listed.rotation.trim() } : {}),
@@ -171,7 +188,8 @@ export async function transferToDismissed(
     }
     history = history ?? [];
     const before = await getDismissedHistoryFromRem(plugin, rem);
-    if (before && keptMomentsAgo(before.history, history)) return;
+    // (2026-12-30) Not the same dismissal when the Rem has got another Rotation or priority since.
+    if (before && keptMomentsAgo(before.history, history) && sameProperties(before.history, has)) return;
 
     // Create 'dismissed' marker to indicate the end of this learning session
     const dismissedMarker: IncrementalRep = {
@@ -265,13 +283,20 @@ async function writeDismissedHistory(
  * then in memory. A missing daily document or one refused write later, all its reviews were gone, without a
  * word. So the tag stays, and `letGo` takes it off: call it once the history stands in the Incremental slots.
  * A history that cannot be read stays where it is. (An upstream call of the old name fails `tsc`, on purpose.)
+ *
+ * (2026-12-30, reproduced live) A tag taken off by hand less than a second ago: the change listener moves the history to
+ * the Dismissed tag once the edit has settled, and until then it stands in the plugin's list alone. Opt+X in that second
+ * made a new Rem of it and wrote over the list: its reviews, its priority and its Rotation were gone.
  */
 export async function takeUpDismissedHistory(
     plugin: RNPlugin,
     rem: PluginRem
 ): Promise<{ history: IncrementalRep[]; kept: KeptProperties; letGo: () => Promise<void> }> {
     const dismissed = await getDismissedHistoryFromRem(plugin, rem);
-    if (!dismissed) return { history: [], kept: {}, letGo: async () => {} };
+    if (!dismissed) {
+        const listed = isKnownIncRemId(rem._id) && !(await isBeingTransferred(plugin, rem._id)) ? await listedCopy(plugin, rem._id) : undefined;
+        return { history: listed?.history ?? [], kept: listed ? await propertiesNow(plugin, rem, listed) : {}, letGo: async () => {} };
+    }
     if (dismissed.unreadable) {
         console.error('[Dismissed] no history can be read from this Rem; its Dismissed tag stays on', rem._id);
     }
@@ -280,6 +305,9 @@ export async function takeUpDismissedHistory(
         kept: propertiesKept(dismissed.history), // FORK (2026-12-30)
         letGo: async () => {
             if (dismissed.unreadable) return;
+            // (2026-12-30) The history stands on the Incremental tag. Has a dismissal taken that off again meanwhile,
+            // this is the only copy.
+            if (!(await rem.hasPowerup(powerupCode).catch(() => false))) return;
             // Should it fail, both tags are on the Rem and its next dismissal keeps each entry once.
             await rem.removePowerup(dismissedPowerupCode).catch((error) =>
                 console.warn('[Dismissed] could not take the Dismissed tag off', rem._id, error)
@@ -300,16 +328,18 @@ export async function takeUpDismissedHistory(
  * of its own.
  */
 export async function keepHistoryOfUntagged(plugin: RNPlugin, rem: PluginRem, seen: IncrementalRep[] = []): Promise<void> {
-    const transfers =
-        (await plugin.storage.getSession<{ sourceId: string }[]>(pendingIncRemTransferTailKey)) || [];
-    if (transfers.some((job) => job.sourceId === rem._id)) return;
+    if (await isBeingTransferred(plugin, rem._id)) return;
     const listed = await listedCopy(plugin, rem._id);
     const history = listed?.history?.length ? listed.history : seen;
     if (history.length === 0) return;
     const kept = await getDismissedHistoryFromRem(plugin, rem);
     if (kept) {
+        // (2026-12-30, reproduced live) Not reviews alone: a reschedule with its reason, a date from the Rems Table or a new
+        // priority since that dismissal went with the tag, without a word. (A Rotation alone leaves no entry, and the
+        // list's may be older than the one on the mark: it decides nothing here.)
         const known = new Set(kept.history.map(entryKey));
-        if (!history.some((entry) => entryCountsForStats(entry) && !known.has(entryKey(entry)))) return;
+        const dismissedAt = Math.max(0, ...kept.history.filter((entry) => entry?.eventType === 'dismissed').map((entry) => entry.date));
+        if (!history.some((entry) => !known.has(entryKey(entry)) && (entryCountsForStats(entry) || entry.date > dismissedAt))) return;
     }
     await transferToDismissed(plugin, rem, history, undefined, listed);
     console.log('[Dismissed] the tag was taken off by hand; its history is kept', rem._id, history.length);

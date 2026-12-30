@@ -147,6 +147,22 @@ export function markAgainForCatchUp(ids: Iterable<RemId>): void {
   for (const id of ids) markedSinceCatchUp.add(id);
 }
 
+/**
+ * FORK (2026-12-31, reproduced live): marks these at once, for a caller that writes in one undo step (../one_undo_step.ts).
+ * The mark that follows any change comes up to five seconds later. After a dismissal it was a step of its own, which took
+ * the first Cmd+Z, with nothing to see; it finds these here and writes nothing.
+ */
+export async function markIncRemsDirtyNow(plugin: RNPlugin, remIds: (RemId | null | undefined)[]): Promise<void> {
+  if (!FORK_FEATURES.warmStartCache || isSuperLightModeKnownActive()) return;
+  for (const id of remIds) {
+    if (!id) continue;
+    pendingDirty.add(id);
+    markedSinceSnapshot.add(id);
+    markedSinceCatchUp.add(id);
+  }
+  await flushIncRemDirtySet(plugin);
+}
+
 /** Merges this realm's pending ids into the stored set (never overwrites it). */
 export async function flushIncRemDirtySet(plugin: RNPlugin): Promise<void> {
   if (pendingDirty.size === 0) return;
@@ -156,6 +172,9 @@ export async function flushIncRemDirtySet(plugin: RNPlugin): Promise<void> {
   pendingDirty = new Set();
   try {
     const existing = (await plugin.storage.getLocal<RemId[]>(dirtyKey(kbId))) || [];
+    // FORK (2026-12-31, reproduced live): nothing new, nothing written. For RemNote a write to local storage is an undo step.
+    const known = new Set(existing);
+    if ([...flushing].every((id) => known.has(id))) return;
     await plugin.storage.setLocal(dirtyKey(kbId), [...new Set([...existing, ...flushing])]);
   } catch (err) {
     flushing.forEach((id) => pendingDirty.add(id));

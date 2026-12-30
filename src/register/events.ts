@@ -31,7 +31,6 @@ import {
   dismissedPowerupCode,
   repHistorySlotCode,
   incrementalQueueActiveKey,
-  QueueSlotSwap, // FORK (2026-12-26)
   queueSlotSwapKey, // FORK (2026-10-11, Deviation 16)
   queueSwapRequestKey, // FORK (2026-10-11, Deviation 16)
   currentIncRemKey, // FORK (2026-10-11)
@@ -93,7 +92,7 @@ import { resetQueueSession, clearSeenItems, calculateDueIncRemStats, getDueIncRe
 import { registerQueueCounter, clearQueueUI } from '../lib/ui_helpers';
 import { buildComprehensiveScope, buildLightScope } from '../lib/scope_helpers';
 import { SlimIncRem } from '../lib/incremental_rem/cache';
-import { catchUpIncRemCache, dropIncRemFromCache } from '../lib/incremental_rem/cache'; // FORK (2026-12-23, R-061, R-068)
+import { catchUpIncRemCache, dropIncRemFromCache, updateIncrementalRemCache } from '../lib/incremental_rem/cache'; // FORK (2026-12-23, R-061, R-068; 2026-12-30)
 import { isMobileApp } from '../lib/mobile_experiments'; // FORK (2026-12-23, R-061)
 import { safeRemTextToString } from '../lib/pdfUtils';
 import {
@@ -1326,10 +1325,10 @@ export function registerQueueEnterListener(
       const shown: RemId[] = [];
       if (heardEntry === 'none' && openAtStart.inQueue && openAtStart.subQueueId === openQueue.subQueueId) {
         shown.push(...((await seenBeforeRestart) || []));
+        // (2026-12-30) What RemNote holds now, and null when it holds a flashcard (callbacks.ts, `finish`). One that Another
+        // had set aside before counts as well: it comes next, and must not be drawn a second time.
         const held = await plugin.storage.getSession<RemId | null>(queueHeldCandidateKey);
-        // FORK (2026-12-26): unless Another has set it aside since it was handed out: it may come back.
-        const aside = (await plugin.storage.getSession<QueueSlotSwap | null>(queueSlotSwapKey))?.aside ?? [];
-        if (held && !aside.includes(held)) shown.push(held);
+        if (held) shown.push(held);
         if ((await plugin.queue.getCurrentQueueScreenType()) === QueueItemType.Plugin) {
           const onScreen = await plugin.storage.getSession<RemId>(currentIncRemKey);
           if (onScreen) shown.push(onScreen);
@@ -1628,6 +1627,14 @@ export function registerGlobalRemChangedListener(
     }
     return true;
   };
+  /** A Rem that carries the tag and no history. */
+  const noteTagged = async (rem: PluginRem) => {
+    // (2026-12-30, reproduced live) Filled in once in this session, dismissed, and tagged by hand again: the Dismissed tag
+    // says that it is a new start. The plugin's own dismissals take a Rem off its list before this listener looks at it,
+    // so nothing else did: the Rem stayed empty, with both tags.
+    if (await rem.hasPowerup(dismissedPowerupCode)) forgetHandTagged(rem._id);
+    noteHandTagged(plugin, rem._id);
+  };
   const drainSuppressedChildren = async () => {
     suppressedDrainTimer = null;
     if (await isOperationSuppressed(plugin)) {
@@ -1644,7 +1651,7 @@ export function registerGlobalRemChangedListener(
         const child = await plugin.rem.findOne(id);
         if (child?.parent && isKnownIncRemId(child.parent)) markIncRemDirty(plugin, child.parent);
         // FORK (2026-12-23): or a Rem tagged by hand meanwhile (below).
-        if (child && isKnownIncRemId(id) === false && (await child.hasPowerup(powerupCode))) noteHandTagged(plugin, id);
+        if (child && isKnownIncRemId(id) === false && (await child.hasPowerup(powerupCode))) await noteTagged(child);
       } catch {
         // gone, or unreadable: nothing to mark
       }
@@ -1782,7 +1789,7 @@ export function registerGlobalRemChangedListener(
 
       // FORK (2026-12-23, owner request): a pasted #[[Incremental]] gives a Rem the tag and nothing
       // else. It gets its priority, rotation and dates in a moment (lib/hand_tagged.ts).
-      if (!superLight && currentIncRem && !capturedHistory) noteHandTagged(plugin, data.remId);
+      if (!superLight && currentIncRem && !capturedHistory) await noteTagged(rem);
 
       // Light and Super Light Mode: not an Incremental Rem, none cached or remembered,
       // and no earlier change to it waiting below (a tag just removed arrives here
@@ -1869,6 +1876,13 @@ export function registerGlobalRemChangedListener(
           forgetHandTagged(data.remId); // FORK (2026-12-26): tagged again, it is filled in again
         }
 
+        // FORK (2026-12-30): an undo has brought the tag back with its history: a dismissal taken back. Until the next pass
+        // over the list it was on none, so not in the queue, and its history had no copy should the tag go by hand.
+        if (!superLight && hasIncremental && hadHistoryPreCaptured && isKnownIncRemId(data.remId) === false) {
+          const back = await getIncrementalRemFromRem(plugin, rem);
+          if (back) await updateIncrementalRemCache(plugin, back);
+        }
+
         // === MANUAL DATE RESET DETECTION ===
         // Only check if still an incremental rem (powerup not removed)
         if (hasIncremental && !hasDismissed) {
@@ -1877,11 +1891,15 @@ export function registerGlobalRemChangedListener(
           if (oldNextRepDate !== undefined) {
             // Get the CURRENT nextRepDate from the rem itself
             const currentIncRem = await getIncrementalRemFromRem(plugin, rem);
+            // FORK (2026-12-30): taken off and put on again by hand before this was noticed, the tag is an empty one, and
+            // the plugin's list still has what stood on it: filled in from there (lib/hand_tagged.ts, takeUpDismissedHistory).
+            const emptied = !superLight && !!hadHistoryPreCaptured && !!currentIncRem && !currentIncRem.history?.length;
+            if (emptied) noteHandTagged(plugin, data.remId);
 
             const currentDay = currentIncRem
               ? dayjs(currentIncRem.nextRepDate).startOf('day').valueOf()
               : undefined;
-            if (currentIncRem && currentDay !== oldNextRepDate) {
+            if (currentIncRem && !emptied && currentDay !== oldNextRepDate) {
               // Every plugin write of the date (updateSRSDataForRem) stamps the
               // same date as nextRepMs on the newest history entry; editing the
               // date chip by hand changes only the reference. So a stamp on the

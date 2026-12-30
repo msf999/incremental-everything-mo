@@ -10,11 +10,10 @@ import { withHoverTips } from '../components/HoverTipLayer';
 import { shouldUseLightMode } from '../lib/mobileUtils';
 import { getPowerupSlotByCodeSafe } from '../lib/powerup_slot_compat';
 import React, { useCallback, useEffect, useState, useRef, useMemo } from 'react';
-import { getIncrementalRemFromRem, initIncrementalRem, IncrementalRem, readRemHistory } from '../lib/incremental_rem'; // FORK (2026-12-26): readRemHistory
-import { transferToDismissed } from '../lib/dismissed'; // FORK (2026-12-26)
+import { getIncrementalRemFromRem, initIncrementalRem, IncrementalRem } from '../lib/incremental_rem';
+import { enqueueReviewJob, newReviewJobId } from '../lib/incremental_rem/review_jobs'; // FORK (2026-12-30)
 import { sayNotSaved } from '../lib/notice'; // FORK (2026-12-26)
 import { scanBatchTargets } from '../lib/priority_targets';
-import { removeIncrementalRemCache } from '../lib/incremental_rem/cache';
 import type { SlimIncRem } from '../lib/incremental_rem/cache';
 import { rankIncRemAmong } from '../lib/inc_rem_rank';
 import {
@@ -964,20 +963,23 @@ function Priority() {
     if (!rem) return;
     isSaving.current = true;
 
-    await plugin.storage.setSession('plugin_operation_active', true);
+    // FORK (2026-12-26): RemNote takes the history away with the tag; it goes to the Dismissed tag first, as with every
+    // other way of taking a Rem out. Upstream's button throws all its reviews away.
+    // (2026-12-30, reproduced live) By the same job as every other dismissal. Written here, the "busy" flag stayed up when
+    // this popup was closed before it was done, and tags put on or taken off by hand were passed over from then on.
     try {
-      // FORK (2026-12-26): RemNote takes the history away with the tag. It goes to the Dismissed tag first,
-      // as with every other way of taking a Rem out; this button threw all its reviews away.
-      await transferToDismissed(plugin, rem, (await readRemHistory(plugin, rem._id)) ?? []);
-      await rem.removePowerup(powerupCode);
-      await removeIncrementalRemCache(plugin, rem._id);
+      await enqueueReviewJob(plugin, {
+        id: newReviewJobId(rem._id),
+        kind: 'dismiss',
+        remId: rem._id,
+        cardPriorityInheritance: false,
+        confirmedAt: Date.now(),
+      });
       await plugin.app.toast('Removed from Incremental Queue');
       plugin.widget.closePopup();
     } catch (error) { // FORK (2026-12-26)
       console.error('[Priority] could not remove from the queue', error);
       await sayNotSaved(plugin, 'This Rem could not be removed from the queue. Please try again.', error);
-    } finally {
-      await plugin.storage.setSession('plugin_operation_active', false);
     }
   }, [plugin, rem]);
 

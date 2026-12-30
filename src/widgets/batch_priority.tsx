@@ -32,6 +32,7 @@ import { priorityColor, usePriorityColorScale } from '../components/priorityColo
 // FORK (Deviation 13, 2026-12-23): no card priorities in this popup while `cardSurface` is off.
 import { FORK_FEATURES } from '../lib/fork_gates';
 import { repCountsForScheduling } from '../lib/incremental_rem/types';
+import { SuppressionLease } from '../lib/operation_suppression'; // FORK (2026-12-30)
 
 // Types for our operations
 type OperationType = 'increase' | 'decrease' | 'spread' | 'adjust';
@@ -755,13 +756,17 @@ function BatchPriority() {
     setAppliedCount(0);
 
     // Flag this session so events.ts's GlobalRemChanged ignores the chaotic property changes
-    await plugin.storage.setSession('plugin_operation_active', true);
+    // FORK (2026-12-30): a lease, which ends by itself. This popup can be closed while it writes, and a bare `true`
+    // then stayed up: the listener passed over every tag put on or taken off by hand until the plugin's next own job.
+    const lease = new SuppressionLease(plugin);
+    await lease.start();
 
     try {
       // Phase 1: Update each rem's priority
       const t1 = performance.now();
       for (let i = 0; i < toUpdate.length; i++) {
         const remData = toUpdate[i];
+        await lease.renew(); // FORK (2026-12-30)
 
         if (remData.hasIncRem && remData.newIncPriority !== null) {
           console.log(`   - Updating IncRem ${i + 1}/${toUpdate.length}: ${remData.name} to priority ${remData.newIncPriority}`);

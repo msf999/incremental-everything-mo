@@ -2,7 +2,7 @@ import { ReactRNPlugin } from '@remnote/plugin-sdk';
 import { FORK_FEATURES } from '../lib/fork_gates'; // FORK (282e8e4 sync)
 import { loadIncrementalRemCache, writeIncRemCaches, applyIncRemCacheChanges } from '../lib/incremental_rem/cache';
 import { PriorityChangeEvent } from '../lib/priority_history';
-import { failedReviewJobsKey, queueDismissalKey, QueueDismissal, incrementalQueueActiveKey, currentIncRemKey, powerupCode, pendingPrioritySaveKey, pendingCardPriorityRemovalKey, pendingPriorityDeltaQueueKey, incRemCacheReloadKey, pendingIntervalBatchSaveKey, pendingIncRemCreateTailKey, pendingReviewJobQueueKey, pendingIncRemTransferTailKey, pendingReadAloudJobsKey, pendingUpscaleJobsKey, pendingImageScanJobsKey, pendingFindSourcesJobsKey, pendingFindSourcesWritesKey, enableFlashcardPrioritisationId, priorityBandColorsReloadKey } from '../lib/consts';
+import { failedReviewJobsKey, incrementalQueueActiveKey, currentIncRemKey, powerupCode, pendingPrioritySaveKey, pendingCardPriorityRemovalKey, pendingPriorityDeltaQueueKey, incRemCacheReloadKey, pendingIntervalBatchSaveKey, pendingIncRemCreateTailKey, pendingReviewJobQueueKey, pendingIncRemTransferTailKey, pendingReadAloudJobsKey, pendingUpscaleJobsKey, pendingImageScanJobsKey, pendingFindSourcesJobsKey, pendingFindSourcesWritesKey, enableFlashcardPrioritisationId, priorityBandColorsReloadKey } from '../lib/consts';
 import { getIESetting } from '../lib/settings';
 import { withQueueMutex } from '../lib/mutex';
 // Static import (NOT dynamic): a dynamic import() of highlightActions emits a separate
@@ -12,7 +12,7 @@ import { withQueueMutex } from '../lib/mutex';
 // bundled into widget entries without issue, so bundling it here is safe and acyclic.
 import { runIncRemCreateTail, IncRemCreateTailJob } from '../lib/highlightActions';
 import { shouldUseLightMode } from '../lib/mobileUtils';
-import { runReviewJob, ReviewJob, IncRemCacheChanges, noteReviewJobsPickedUp, noteReviewJobFinished, finishQueueDismissal } from '../lib/incremental_rem/review_jobs'; // FORK: the two note* marks, finish…
+import { runReviewJob, ReviewJob, IncRemCacheChanges, noteReviewJobsPickedUp, noteReviewJobFinished } from '../lib/incremental_rem/review_jobs'; // FORK: the two note* marks
 import { runIncRemTransferTail, IncRemTransferTailJob } from '../lib/incremental_rem/transfer';
 import { sayNotSaved, showNoticeSurely } from '../lib/notice'; // FORK (2026-12-26): sayNotSaved
 import { trackAgain, trackJobs, untilAnswered } from '../lib/track'; // FORK (2026-12-28)
@@ -74,10 +74,13 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
   // their cache steps are no-ops there (lib/incremental_rem/cache.ts).
   const superLight = !!opts?.superLight;
 
+  // FORK (2026-12-30): the first load gives way to nothing. Refused once at the start and tried again while a job ran, it
+  // returned here, which counts as done: no Incremental Rem in any queue until the plugin was restarted.
+  let listLoaded = false;
   if (!superLight) trackAgain(plugin, 'the load of the list', async (rp) => {
     // Use module-level variable (non-reactive) — does NOT create a reactive dependency.
     // This watcher will only re-run when actual rem data changes, not when the flag changes.
-    if (incRemBatchActive) return;
+    if (incRemBatchActive && listLoaded) return;
 
     // Lightweight reactive read: the tracker re-runs ONLY when this key is explicitly bumped
     // (e.g., after initIncrementalRem adds a powerup). We do NOT pass `rp` into the cache
@@ -94,6 +97,7 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
     // 2s cache reload because `taggedRem()` subscribed the tracker to
     // the entire powerup membership list.
     const loaded = await loadIncrementalRemCache(plugin);
+    listLoaded = true; // FORK (2026-12-30)
     console.log('[Tracker] IncRem cache load completed.');
 
     // The band badge colours rank each band against the live IncRem priority
@@ -691,9 +695,6 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
     }
   });
 
-  // FORK (2026-12-28): Dismiss in the queue's answer row.
-  trackJobs<QueueDismissal>(plugin, 'a dismissal in the queue', queueDismissalKey, (job) => finishQueueDismissal(plugin, job));
-
   // IncRem review job watcher (lib/incremental_rem/review_jobs.ts): queue Next /
   // Today-Tomorrow drag / Dismiss, Ctrl+D, Cmd+→, Reschedule (Ctrl+J), Execute Repetition
   // and the Editor Review Timer all append a job and move on at once; the writes run here, suppressed.
@@ -701,9 +702,9 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
   // behind; each round patches the IncRem cache once for all its jobs. The id set
   // guards against a job read twice (an append racing the clear writes the old
   // entries back along with the new one).
-  // FORK (10297b3 sync): in this fork the jobs come from Reschedule, the Dismiss command /
-  // Opt+X and (while enabled) the editor review popups only — the queue's Next, Open, offset
-  // picker and Skip still write before they advance. The two note* calls below tell the
+  // FORK (10297b3 sync): in this fork the jobs come from Reschedule, every dismissal (the button,
+  // the command, Opt+X, Remove from Queue; 2026-12-30) and (while enabled) the editor review popups
+  // only — the queue's Next, Open, offset picker and Skip still write before they advance. The two note* calls below tell the
   // queue's keyboard shortcuts which Rems have a job in flight (review_jobs.ts,
   // reviewJobStateFor).
   let reviewJobsRunning = false;

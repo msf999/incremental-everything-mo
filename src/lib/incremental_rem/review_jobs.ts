@@ -46,7 +46,8 @@
 //   - the card-priority step runs only with FORK_FEATURES.cardSurface, and the PDF
 //     reading-position writes only with FORK_FEATURES.pdfReader (Deviation 13);
 //   - a job with no interval and no date keeps the date in force (#60);
-//   - a job whose write fails gives the typed note back (notSaved);
+//   - a job that fails gives the typed note back (notSaved; runReviewJob for what fails before);
+//   - a dismissal is one undo step (one_undo_step.ts);
 //   - a dismissal of a Rem that still carries the powerup but cannot be read is carried out,
 //     with its raw history, instead of being reported as done and skipped;
 //   - reviewJobStateFor (below enqueueReviewJob) tells the queue's keyboard shortcuts that a
@@ -71,18 +72,18 @@ import {
   resolveSessionBookmarkCarry,
 } from '../pdfUtils';
 import { addToIncrementalHistory, addDismissalToIncrementalHistory } from '../history_utils';
-import { stampNoteAndContext, consumePendingReviewNote, setPendingReviewNote, buildRepContext } from '../history_notes'; // FORK: setPendingReviewNote
+import { stampNoteAndContext, consumePendingReviewNote, getPendingReviewNote, setPendingReviewNote, buildRepContext } from '../history_notes'; // FORK: get…, setPendingReviewNote
 import { recordIncRemRep } from '../queue_session';
 import { transferToDismissed } from '../dismissed';
 import { addDays } from '../calendar_days'; // FORK (2026-12-26)
 import { sayNotSaved } from '../notice'; // FORK (2026-12-28)
+import { asOneUndoStep } from '../one_undo_step'; // FORK (2026-12-30)
+import { markIncRemsDirtyNow } from './persistence'; // FORK (2026-12-31)
 import { untilAnswered } from '../track'; // FORK (2026-12-28)
 import { handleCardPriorityInheritance } from '../card_priority/card_priority_inheritance';
 import { applySchedulerChoice } from '../scheduler_choice';
 import { SchedulerChoice } from '../scheduler_core';
 import { pendingReviewJobQueueKey, incremReviewStartTimeKey, powerupCode } from '../consts';
-import { dismissedPowerupCode, QueueDismissal } from '../consts'; // FORK (2026-12-28)
-import { removeIncrementalRemCache, updateIncrementalRemCache } from './cache'; // FORK (2026-12-28)
 import { updateHistoryEntry } from '../history_edit';
 import { companionSessionInTurn, queueSecondsBefore, takeCompanionHandoff } from '../companion/handoff';
 
@@ -219,32 +220,6 @@ export async function enqueueReviewJobs(plugin: RNPlugin, jobs: ReviewJob[]): Pr
 }
 
 export const enqueueReviewJob = (plugin: RNPlugin, job: ReviewJob) => enqueueReviewJobs(plugin, [job]);
-
-/**
- * FORK (2026-12-28, reproduced live). Dismiss in the queue's answer row keeps the history, and then takes the Incremental
- * tag off and the item away in one go: with the item goes the row's frame. A tag that RemNote did not take off left the
- * item with both tags, due, and missing from the plugin's list, and nothing said so. Run in the hidden frame a second
- * later: the tag is taken off after all; or it is said, and the item is back on the list.
- */
-export async function finishQueueDismissal(plugin: RNPlugin, { remId, name, at }: QueueDismissal): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, Math.max(0, at + 1000 - Date.now())));
-  await untilAnswered(
-    'taking the Incremental tag off',
-    async () => {
-      const rem = await plugin.rem.findOne(remId);
-      // Both tags: a Rem that was made incremental again meanwhile has no Dismissed one.
-      if (!(await rem?.hasPowerup(dismissedPowerupCode)) || !(await rem?.hasPowerup(powerupCode))) return;
-      await rem!.removePowerup(powerupCode);
-      await removeIncrementalRemCache(plugin, remId);
-    },
-    { tries: 3 }
-  ).catch(async (error) => {
-    await sayNotSaved(plugin, `“${name || 'An item'}” could not be dismissed: it is still incremental, and comes back.`, error);
-    const rem = await plugin.rem.findOne(remId);
-    const incRem = rem && (await getIncrementalRemFromRem(plugin, rem));
-    if (incRem) await updateIncrementalRemCache(plugin, incRem);
-  });
-}
 
 // FORK (10297b3 sync, adversarial review) — which Rems have a review job that is not finished,
 // or finished a moment ago.
@@ -414,7 +389,30 @@ export async function runReviewJob(
   job: ReviewJob,
   cache: IncRemCacheChanges
 ): Promise<{ cascadeRemId?: string }> {
+  try {
+    return await carryOut(plugin, job, cache);
+  } catch (error) {
+    // FORK (2026-12-30): what was typed in the popup stands nowhere but in this job. A read that RemNote refused before
+    // the entry was made lost it (after that `notSaved` has parked it already).
+    const typed = job.kind === 'reschedule' ? job.note?.trim() : undefined;
+    if (typed) {
+      const parked = await getPendingReviewNote(plugin, job.remId).catch(() => undefined);
+      if (!parked?.includes(typed)) {
+        await setPendingReviewNote(plugin, job.remId, [parked, typed].filter(Boolean).join('\n')).catch(() => undefined);
+      }
+    }
+    throw error;
+  }
+}
+
+async function carryOut(
+  plugin: RNPlugin,
+  job: ReviewJob,
+  cache: IncRemCacheChanges
+): Promise<{ cascadeRemId?: string }> {
   const { remId } = job;
+  // FORK (2026-12-28): the sidebar's list is no reason to say "could not be dismissed".
+  const listNotWritten = (error: unknown) => console.warn('[ReviewJobs] dismissed; the sidebar list could not be written', remId, error);
   const rem = await plugin.rem.findOne(remId);
   if (!rem) throw new Error('The Rem no longer exists.');
 
@@ -429,9 +427,12 @@ export async function runReviewJob(
       // to the Dismissed powerup before the Incremental one takes its slots away.
       if (!(await rem.hasPowerup(powerupCode))) return {};
       const rawHistory = await readRemHistory(plugin, remId);
-      await transferToDismissed(plugin, rem, rawHistory ?? []);
-      await addDismissalToIncrementalHistory(plugin, remId);
-      await rem.removePowerup(powerupCode);
+      await asOneUndoStep(plugin, async () => { // FORK (2026-12-30)
+        await transferToDismissed(plugin, rem, rawHistory ?? []);
+        await rem.removePowerup(powerupCode);
+        await addDismissalToIncrementalHistory(plugin, remId).catch(listNotWritten);
+        await markIncRemsDirtyNow(plugin, [remId, rem.parent]).catch(() => undefined);
+      });
       cache.set(remId, null);
       return {};
     }
@@ -527,13 +528,18 @@ export async function runReviewJob(
       }
       // The history goes to the Dismissed powerup BEFORE the Incremental one
       // is removed, which takes its slots with it.
-      await transferToDismissed(plugin, rem, history);
-      // FORK (2026-12-28): the sidebar's list is no reason to say "could not be dismissed"; and the tag is tried twice.
-      await (job.rep
-        ? addToIncrementalHistory(plugin, remId, { dismissed: true })
-        : addDismissalToIncrementalHistory(plugin, remId)
-      ).catch((error) => console.warn('[ReviewJobs] dismissed; the sidebar list could not be written', remId, error));
-      await untilAnswered('taking the Incremental tag off', () => rem.removePowerup(powerupCode), { tries: 2 });
+      // FORK (2026-12-30): one Cmd+Z takes it all back. (2026-12-28) The tag is tried twice. For RemNote synced and local
+      // storage are undo steps as well: the sidebar's list, and the mark that this Rem (and with it its parent) has changed,
+      // took the first Cmd+Z when they came after the rest, with nothing to see.
+      await asOneUndoStep(plugin, async () => {
+        await transferToDismissed(plugin, rem, history);
+        await untilAnswered('taking the Incremental tag off', () => rem.removePowerup(powerupCode), { tries: 2 });
+        await (job.rep
+          ? addToIncrementalHistory(plugin, remId, { dismissed: true })
+          : addDismissalToIncrementalHistory(plugin, remId)
+        ).catch(listNotWritten);
+        await markIncRemsDirtyNow(plugin, [remId, rem.parent]).catch(() => undefined);
+      });
       cache.set(remId, null);
       return {};
     }

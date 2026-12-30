@@ -12,8 +12,12 @@ const replace = (module: string, name: string, value: unknown) =>
 
 const incRem = { remId: 'item', nextRepDate: 0, priority: 20, prioritySource: 'slot', history: [] };
 let saves = false;
+let readable = true;
 let written: { notes?: string }[] = [];
-replace('./index', 'getIncrementalRemFromRem', async () => ({ ...incRem }));
+replace('./index', 'getIncrementalRemFromRem', async () => {
+  if (!readable) throw new Error('Plugin Error: refused');
+  return { ...incRem };
+});
 replace('../scheduler', 'updateSRSDataForRem', async (_p: unknown, _id: string, _date: number, history: typeof written) => {
   if (!saves) return false;
   written = history;
@@ -58,4 +62,23 @@ describe('a typed review note', () => {
       assert.equal(session.get(parked), null);
     });
   }
+
+  // (2026-12-30) Until the entry is made the note stands in the job alone.
+  it('typed in the Reschedule popup outlives a reading that RemNote refuses, beside the one typed under the item', async () => {
+    const job = { ...jobs.reschedule, note: 'why postponed' } as ReviewJob;
+    for (const [before, after] of [[null, 'why postponed'], ['typed', 'typed\nwhy postponed']]) {
+      session.set(parked, before);
+      readable = false;
+      await assert.rejects(runReviewJob(plugin, job, new Map()), /refused/);
+      readable = true;
+      assert.equal(session.get(parked), after);
+    }
+  });
+
+  it('typed there is kept once when it is the write that fails', async () => {
+    session.set(parked, null);
+    saves = false;
+    await assert.rejects(runReviewJob(plugin, { ...jobs.reschedule, note: ' why postponed ' } as ReviewJob, new Map()), /could not be written/);
+    assert.equal(session.get(parked), 'why postponed');
+  });
 });

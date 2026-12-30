@@ -9,8 +9,7 @@ import { priorityColor as colorForPriority, usePriorityColorScale } from '../com
 import React, { useMemo, useRef, useState, useLayoutEffect, useEffect } from 'react';
 import * as _ from 'remeda';
 import dayjs from 'dayjs';
-import { IncrementalRep, repCountsForScheduling } from '../lib/incremental_rem/types';
-import { priorityStampFor } from '../lib/incremental_rem/types';
+import { repCountsForScheduling } from '../lib/incremental_rem/types';
 import { NextRepTime } from '../components/NextRepTime';
 import { inDaysText } from '../lib/calendar_days'; // FORK (2026-12-23, R-046)
 import { SplitButton } from '../components/buttons/SplitButton';
@@ -116,7 +115,6 @@ import { getButtonStyles } from '../components/buttons/styles';
 import {
   allIncrementalRemKey,
   allIncrementalRemSlimKey,
-  powerupCode,
   activeHighlightIdKey,
   currentIncrementalRemTypeKey,
   displayPriorityShieldId,
@@ -132,14 +130,12 @@ import {
   QueueSlotSwap,
   queueRowActionKey, // FORK (2026-12-23, R-029)
   QueueRowAction,
-  queueDismissalKey, // FORK (2026-12-28)
-  QueueDismissal,
   remnoteEnvironmentId, // FORK (2026-11-21): Open's new tab
   rotationWeekendId, // FORK (2026-11-21): which days a Rotation's weekend is
 } from '../lib/consts';
 import { getIncrementalRemFromRem, handleNextRepetitionClick, handleNextRepetitionManualOffset, rescheduleWithoutReview, requestQueueDashboardRefocus } from '../lib/incremental_rem';
 import { parseRotation, describeRotation, ROTATION_HELP_SHORT } from '../lib/rotation'; // FORK (2026-11-14): Rotation in plain language
-import { removeIncrementalRemCache } from '../lib/incremental_rem/cache';
+import { captureQueueReviewSeconds, enqueueReviewJob, newReviewJobId } from '../lib/incremental_rem/review_jobs'; // FORK (2026-12-30): Dismiss
 import { IncrementalRem } from '../lib/incremental_rem';
 import type { SlimIncRem } from '../lib/incremental_rem/cache';
 import { percentileToHslColor, calculateRelativePercentile, calculateVolumeBasedPercentile, calculateWeightedShield } from '../lib/utils';
@@ -160,12 +156,9 @@ import { WeightedShieldTooltip } from '../components';
 import { shouldUseLightMode } from '../lib/mobileUtils';
 import { getHtmlSourceUrl } from '../lib/incRemHelpers';
 import { openFromQueue } from '../lib/open_from_queue'; // FORK (2026-12-23)
-import { transferToDismissed } from '../lib/dismissed';
 import { setPendingReviewNote, getPendingReviewNote, MAX_NOTE_LENGTH } from '../lib/history_notes';
-import { addToIncrementalHistory } from '../lib/history_utils';
 import { handleReviewInEditorRem } from '../lib/review_actions';
 
-import { handleCardPriorityInheritance } from '../lib/card_priority/card_priority_inheritance';
 import { IE_DOCS_BASE_URL, useIESetting } from '../lib/settings';
 import { handFocusBackToRemNote } from '../lib/keep_focus_with_remnote'; // FORK (2026-10-11)
 import { sayNotSaved } from '../lib/notice'; // FORK (2026-12-26)
@@ -242,6 +235,7 @@ export function AnswerButtons() {
   // FORK (Deviation 16): the rem this row currently acts on, for the 🔄 button to wait
   // on — set each render below, right after baseData resolves.
   const shownRemIdRef = useRef<string | undefined>(undefined);
+  const linksKnownForRef = useRef<string | undefined>(undefined); // FORK (2026-12-30), set where they are asked for
 
   /** Runs `fn` unless another row action is in flight; otherwise drops the press. */
   const runExclusive = async (fn: () => Promise<void>) => {
@@ -451,7 +445,7 @@ export function AnswerButtons() {
       return { remId: baseData.rem._id, urls: await extractExternalHttpUrlsFromRem(rp, baseData.rem) };
     } catch (e) {
       console.error('[externalUrls] error:', e);
-      return null;
+      return { remId: baseData.rem._id, urls: [] }; // FORK (2026-12-30): an answer too, for Another's wait below
     }
   }, [baseData?.rem]);
   const externalUrls = externalUrlsOf && externalUrlsOf.remId === baseData?.rem?._id ? externalUrlsOf.urls : [];
@@ -462,6 +456,8 @@ export function AnswerButtons() {
     return { remId: baseData.rem._id, ends: await remTitleEndsWithOpenLinkTag(rp, baseData.rem) };
   }, [baseData?.rem]);
   const remTitleEndsWithOpenLinkTagState = !!openLinkTagOf && openLinkTagOf.remId === baseData?.rem?._id && openLinkTagOf.ends;
+  // FORK (2026-12-30): the Rem of which both are known: until then Open would open the page of an "(OpenLink)" item.
+  linksKnownForRef.current = externalUrlsOf && externalUrlsOf.remId === openLinkTagOf?.remId ? externalUrlsOf.remId : undefined;
 
   // Fetch the most recent bookmark highlightId for this IncRem (pdf or html doc reps).
   // Skipped for highlight reps — those auto-scroll to the highlight itself, no
@@ -1118,9 +1114,11 @@ export function AnswerButtons() {
             else if (result.outcome === 'timeout') await plugin.app.toast(ANOTHER_TIMEOUT_MESSAGE);
             else if (result.outcome === 'swapped') {
               // Keep the row locked until THIS row acts on the new rem, so no action
-              // can land on the one just set aside (bounded; never fails the swap).
+              // can land on the one just set aside (bounded; never fails the swap), and until
+              // it knows the new one's links, for Open (2026-12-30).
               const until = Date.now() + 1500;
-              while (Date.now() < until && shownRemIdRef.current !== result.showRemId) {
+              const ready = () => shownRemIdRef.current === result.showRemId && linksKnownForRef.current === result.showRemId;
+              while (Date.now() < until && !ready()) {
                 await new Promise((r) => setTimeout(r, 50));
               }
             }
@@ -1149,56 +1147,23 @@ export function AnswerButtons() {
           variant="danger"
           disabled={isBusy}
           onClick={() => runExclusive(async () => {
-            // FORK (Deviation 13): card surface disabled — don't stamp CardPriority
-            // tags onto dismissed rems (T4).
-            if (FORK_FEATURES.cardSurface) await handleCardPriorityInheritance(plugin, rem, incRemInfo);
-
-            //Calculate review time and add current history entry
-            const startTime = await plugin.storage.getSession<number>(incremReviewStartTimeKey);
-            const reviewTimeSeconds = startTime ? dayjs().diff(dayjs(startTime), 'second') : 0;
-
-            const currentRep: IncrementalRep = {
-              date: Date.now(),
-              scheduled: incRemInfo.nextRepDate,
-              reviewTimeSeconds: reviewTimeSeconds,
-              eventType: 'rep',
-              // FORK (#13): omits priority entirely when it is the unreadable
-              // placeholder, instead of laundering 50 into history.
-              ...priorityStampFor(incRemInfo),
-            };
-
-            const updatedHistory = [...(incRemInfo.history || []), currentRep];
-
-            // Save updated history to dismissed powerup BEFORE removing incremental
-            await transferToDismissed(plugin, rem, updatedHistory);
-
-            // FORK (2026-12-28): from here on the history is kept, and a list that cannot be written is no reason to say
-            // "not saved": pressed again as told, the sitting stood in the history twice.
-            const listNotWritten = (error: unknown) => console.warn('[Dismiss] a list could not be written', rem._id, error);
-            // Reflect the dismissal in the Incremental History widget
-            await addToIncrementalHistory(plugin, rem._id, { dismissed: true }).catch(listNotWritten);
-
-            // Remove from session cache
-            await removeIncrementalRemCache(plugin, rem._id).catch(listNotWritten);
-
-            // Like "Next", leaving the rem should restore the queue dashboard.
-            // Set the flag BEFORE the destructive call below (the persistent
+            // FORK (2026-12-30): a review job, as upstream's button and Opt+X have it. Until then all of it was written
+            // here, before the queue moved on, and this frame goes with the queue: closed a moment after the press, the
+            // item was left with both tags, still due, and nothing said so (reproduced live). The job runner gates the
+            // card-priority step (Deviation 13) and stamps the priority (#13); what fails it says in a notice.
+            const reviewTimeSeconds = (await captureQueueReviewSeconds(plugin)) ?? 0;
+            await enqueueReviewJob(plugin, {
+              id: newReviewJobId(rem._id),
+              kind: 'dismiss',
+              remId: rem._id,
+              rep: { reviewTimeSeconds },
+              cardPriorityInheritance: true,
+              confirmedAt: Date.now(),
+            });
+            // Like "Next", leaving the rem should restore the queue dashboard. Flagged BEFORE advancing (the persistent
             // QueueLoadCard listener consumes it once the next card loads).
             await requestQueueDashboardRefocus(plugin, 'dismiss-button');
-
-            // CRITICAL: Both removePowerup and removeCurrentCardFromQueue must be
-            // fired simultaneously. removePowerup destroys the widget sandbox
-            // shortly after resolving, so any subsequent await never completes.
-            // By initiating both calls at once, both IPC messages reach RemNote
-            // before either can trigger sandbox destruction.
-            console.log('[Dismiss] Firing removePowerup + removeCurrentCardFromQueue simultaneously for rem:', rem._id);
-            // FORK (2026-12-28, reproduced live): `allSettled` swallowed a refusal. The queue moved on as if the item had
-            // been dismissed, and it was left with both tags, still due and missing from the plugin's list. This frame goes
-            // with the item, before it could do or say anything about that: the hidden frame looks after it (tracker.ts).
-            const name = (rem.text ?? []).map((part: any) => (typeof part === 'string' ? part : part?.text ?? '')).join('').trim().slice(0, 60);
-            await plugin.storage.setSession(queueDismissalKey, { remId: rem._id, name, at: Date.now() } as QueueDismissal).catch(listNotWritten);
-            await Promise.allSettled([rem.removePowerup(powerupCode), plugin.queue.removeCurrentCardFromQueue(true)]);
-            console.log('[Dismiss] Both operations settled');
+            await plugin.queue.removeCurrentCardFromQueue(true);
           })}
           title="Dismiss (Opt+X twice): finish this item for good"
           style={isPhone ? phoneShare() : DESKTOP_ICON_BUTTON}
@@ -1246,11 +1211,11 @@ export function AnswerButtons() {
           review on another device, a date changed by hand) switches to the already-reviewed
           row, and the picker's buttons would still have recorded a review there. */}
       {!isProcessed && offsetRowOpen && (() => {
-        const offsetDays = offsetToDays(offsetValue, offsetUnit);
-        const landing = dayjs().startOf('day').add(offsetDays, 'day');
         // FORK (2026-12-28): what will be saved, also while the field is empty or holds a minus: it said "Next in 0 days"
-        // and saved tomorrow.
+        // and saved tomorrow. (2026-12-30) In weeks and months too: it said "Next in 1 week" and still saved tomorrow.
         const shownValue = Math.max(1, offsetValue || 1);
+        const offsetDays = offsetToDays(shownValue, offsetUnit);
+        const landing = dayjs().startOf('day').add(offsetDays, 'day');
         const unitWord = shownValue === 1 ? offsetUnit.slice(0, -1) : offsetUnit;
         const amount = `${shownValue} ${unitWord}`;
         type OffsetAction = 'next' | 'editor' | 'skip';
@@ -1625,8 +1590,9 @@ export function AnswerButtons() {
       )}
 
       {/* Review-note input — parked in session storage on every keystroke and
-          attached to this repetition's history entry by Next/Reschedule/Dismiss. */}
-      {noteOpen && (
+          attached to this repetition's history entry by Next/Reschedule/Dismiss.
+          FORK (2026-12-30): not on the already-reviewed row, where nothing would save it; it stays parked. */}
+      {noteOpen && !isProcessed && (
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <span style={{ fontSize: '13px' }}>📝</span>
           <input
