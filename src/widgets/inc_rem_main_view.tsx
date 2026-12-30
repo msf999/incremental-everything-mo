@@ -81,6 +81,9 @@ function computeKbGraphBins(
   return bins;
 }
 
+/** FORK (2026-12-30): as in the graph of priority_distribution_graph.tsx: with the card surface off its half is all zeros. */
+const WITH_CARDS = FORK_FEATURES.cardSurface;
+
 function PriorityBinTooltip({ active, payload, label }: any) {
   if (!active || !payload || payload.length === 0) return null;
   const data = payload[0]?.payload as GraphDataPoint | undefined;
@@ -111,12 +114,16 @@ function PriorityBinTooltip({ active, payload, label }: any) {
       <div style={{ marginLeft: 8 }}>
         Due: {data.incRemDue} · Processed: {data.incRemNotDue} ({incPct}%)
       </div>
-      <div style={{ color: CARD_DUE_COLOR, fontWeight: 600, marginTop: 4 }}>
-        Rems with Cards: {cardTotal}
-      </div>
-      <div style={{ marginLeft: 8 }}>
-        Due: {data.cardDue} · Processed: {data.cardNotDue} ({cardPct}%)
-      </div>
+      {WITH_CARDS && (
+        <>
+          <div style={{ color: CARD_DUE_COLOR, fontWeight: 600, marginTop: 4 }}>
+            Rems with Cards: {cardTotal}
+          </div>
+          <div style={{ marginLeft: 8 }}>
+            Due: {data.cardDue} · Processed: {data.cardNotDue} ({cardPct}%)
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -427,8 +434,8 @@ export function IncRemMainView() {
       const cardPct = cardTotal > 0 ? Math.round((bin.cardNotDue / cardTotal) * 100) : 0;
       return (
         `Priority ${bin.range}\n` +
-        `Incremental Rems: ${incTotal}  (Due ${bin.incRemDue} · Processed ${bin.incRemNotDue} = ${incPct}%)\n` +
-        `Rems with Cards:  ${cardTotal}  (Due ${bin.cardDue} · Processed ${bin.cardNotDue} = ${cardPct}%)`
+        `Incremental Rems: ${incTotal}  (Due ${bin.incRemDue} · Processed ${bin.incRemNotDue} = ${incPct}%)` +
+        (WITH_CARDS ? `\nRems with Cards:  ${cardTotal}  (Due ${bin.cardDue} · Processed ${bin.cardNotDue} = ${cardPct}%)` : '')
       );
     };
 
@@ -490,15 +497,14 @@ export function IncRemMainView() {
     subtitleEl.setAttribute('font-family', 'system-ui, -apple-system, "Segoe UI", sans-serif');
     subtitleEl.setAttribute('font-size', '11');
     subtitleEl.setAttribute('fill', '#9ca3af');
-    subtitleEl.textContent = `(${incCount.toLocaleString()} IncRems, ${cardCount.toLocaleString()} Rems with Cards)`;
+    subtitleEl.textContent = `(${incCount.toLocaleString()} IncRems${WITH_CARDS ? `, ${cardCount.toLocaleString()} Rems with Cards` : ''})`;
     svg.appendChild(subtitleEl);
 
     // Manual legend row.
     const legendEntries: Array<{ label: string; color: string }> = [
       { label: 'IncRems · Due', color: INC_REM_DUE_COLOR },
       { label: 'IncRems · Processed', color: INC_REM_NOT_DUE_COLOR },
-      { label: 'Cards · Due', color: CARD_DUE_COLOR },
-      { label: 'Cards · Processed', color: CARD_NOT_DUE_COLOR },
+      ...(WITH_CARDS ? [{ label: 'Cards · Due', color: CARD_DUE_COLOR }, { label: 'Cards · Processed', color: CARD_NOT_DUE_COLOR }] : []),
     ];
     const legendY = titleBandHeight + legendBandHeight / 2;
     const swatchSize = 12;
@@ -835,7 +841,7 @@ export function IncRemMainView() {
             <h4 className="text-sm font-semibold text-gray-700 mb-3">
               KB Priority Distribution
               <span className="text-xs font-normal text-gray-400 ml-2">
-                ({allIncRems?.length || 0} IncRems, {allCardInfos?.filter(c => c.cardCount === undefined || c.cardCount > 0).length || 0} Rems with Cards)
+                ({allIncRems?.length || 0} IncRems{WITH_CARDS && `, ${allCardInfos?.filter(c => c.cardCount === undefined || c.cardCount > 0).length || 0} Rems with Cards`})
               </span>
             </h4>
 
@@ -862,20 +868,20 @@ export function IncRemMainView() {
                     tickFormatter={(v: number) => v >= 1000 ? `${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}k` : String(v)}
                     label={{ value: 'IncRems', angle: -90, position: 'insideLeft', fill: '#3b82f6', fontSize: 10 }}
                   />
-                  <YAxis
+                  {WITH_CARDS && <YAxis
                     yAxisId="right"
                     orientation="right"
                     stroke="#ef4444"
                     allowDecimals={false}
                     tickFormatter={(v: number) => v >= 1000 ? `${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}k` : String(v)}
                     label={{ value: 'Rems with Cards', angle: 90, position: 'insideRight', fill: '#ef4444', fontSize: 10 }}
-                  />
+                  />}
                   <Tooltip content={<PriorityBinTooltip />} />
                   <Legend verticalAlign="top" height={36} />
                   <Bar yAxisId="left" stackId="incRem" dataKey="incRemNotDue" name="IncRems · Processed" fill={INC_REM_NOT_DUE_COLOR} />
                   <Bar yAxisId="left" stackId="incRem" dataKey="incRemDue" name="IncRems · Due" fill={INC_REM_DUE_COLOR} />
-                  <Bar yAxisId="right" stackId="card" dataKey="cardNotDue" name="Cards · Processed" fill={CARD_NOT_DUE_COLOR} />
-                  <Bar yAxisId="right" stackId="card" dataKey="cardDue" name="Cards · Due" fill={CARD_DUE_COLOR} />
+                  {WITH_CARDS && <Bar yAxisId="right" stackId="card" dataKey="cardNotDue" name="Cards · Processed" fill={CARD_NOT_DUE_COLOR} />}
+                  {WITH_CARDS && <Bar yAxisId="right" stackId="card" dataKey="cardDue" name="Cards · Due" fill={CARD_DUE_COLOR} />}
                 </BarChart>
               </ResponsiveContainer>
             </div>

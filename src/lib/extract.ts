@@ -231,7 +231,12 @@ export const createExtract = async (
 
     // FORK (2026-12-26): the line as it is NOW. Making the extract takes about a second, and what was typed
     // in the line meanwhile was overwritten with the line as it had been read before.
-    const lineNow = (await plugin.rem.findOne(rem._id)) ?? rem;
+    // (2026-12-30) Refused, that is said, like every other step: it looked as if there were no extract, and the next try
+    // made a second one.
+    const notMarked = (error: unknown) =>
+      sayNotSaved(plugin, 'The extract is made, but its words could not be marked in the text.', error);
+    const lineNow = await plugin.rem.findOne(rem._id).then((now) => now ?? rem, async (error) => void (await notMarked(error)));
+    if (!lineNow) return extractRem;
     const frontText = lineNow.text || [];
     const backText = lineNow.backText || [];
 
@@ -279,8 +284,32 @@ export const createExtract = async (
       }
       return best;
     };
+    const backStarts = cursorAt(frontText, frontStr.length) + 2;
+
+    // FORK (2026-12-30, reproduced live): a formula, a picture or a reference alone has no words to look for, and got no pin.
+    // It goes right behind the thing itself, the one nearest to where the selection ends; at the end of the line, as
+    // before, should that not be found.
+    if (!selStr) {
+      const what = (item: any) => JSON.stringify([item?.i, item?._id ?? item?.text ?? item?.url]);
+      const selected = what(selection.richText[selection.richText.length - 1]);
+      const r_end = Math.max(selection.range.start, selection.range.end);
+      let best = { back: false, behind: frontText.length, off: Infinity };
+      const look = (rt: RichTextInterface, back: boolean, cursor: number) =>
+        rt.forEach((item, i) => {
+          cursor += rtPlainStr([item]).length || 2;
+          const off = Math.abs(cursor - r_end);
+          if (what(item) === selected && off < best.off) best = { back, behind: i + 1, off };
+        });
+      look(frontText, false, 0);
+      look(backText, true, backStarts);
+      const side = [...(best.back ? backText : frontText)];
+      side.splice(best.behind, 0, { i: 'q', _id: extractRem._id, pin: true });
+      await (best.back ? rem.setBackText(side) : rem.setText(side)).catch(notMarked);
+      return extractRem;
+    }
+
     const inFront = nearest(frontText, frontStr, 0);
-    const inBack = hasBackText ? nearest(backText, backStr, cursorAt(frontText, frontStr.length) + 2) : { at: -1, off: Infinity };
+    const inBack = hasBackText ? nearest(backText, backStr, backStarts) : { at: -1, off: Infinity };
     const posInFront = inFront.at;
     const posInBack = inBack.at;
 
@@ -367,7 +396,7 @@ export const createExtract = async (
     await (isBack
       ? rem.setBackText(processRichText(backText, sect_r_start, sect_r_end))
       : rem.setText(processRichText(frontText, sect_r_start, sect_r_end))
-    ).catch((error) => sayNotSaved(plugin, 'The extract is made, but its words could not be marked in the text.', error));
+    ).catch(notMarked);
 
     return extractRem;
   } else if (selection.type === SelectionType.Rem) {

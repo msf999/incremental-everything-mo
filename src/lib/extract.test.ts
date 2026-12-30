@@ -21,7 +21,7 @@ interface Case {
   start?: number;
   /** The Rem itself is selected instead, and is incremental already. */
   whole?: boolean;
-  /** RemNote refuses a write: of a session key, or 'setText new', 'setParent new', 'setText line'. */
+  /** RemNote refuses a write: of a session key, or 'setText new', 'setParent new', 'setText line'; or 'the line read again'. */
   refuse?: string;
 }
 
@@ -54,7 +54,10 @@ async function run(at: number, typed = 'alpha beta gamma delta', dailyDoc = true
   });
   const plugin: any = ns({
     rem: ns({
-      findOne: async (id: string) => (text.has(id) ? rem(id) : undefined),
+      findOne: async (id: string) => {
+        if (id === 'line' && session.has(allIncrementalRemKey)) refused('the line read again'); // the extract is made
+        return text.has(id) ? rem(id) : undefined;
+      },
       findMany: async (ids: string[]) => ids.map(rem),
       createRem: async () => (text.set('new', []), rem('new')),
     }),
@@ -69,7 +72,7 @@ async function run(at: number, typed = 'alpha beta gamma delta', dailyDoc = true
   const start = o.start ?? 6;
   const selection: any = o.whole
     ? { type: sdk.SelectionType.Rem, remIds: ['line'] }
-    : { type: sdk.SelectionType.Text, remId: 'line', richText: words, range: { start, end: start + plain(words).length }, isReverse: false };
+    : { type: sdk.SelectionType.Text, remId: 'line', richText: words, range: { start, end: start + words.reduce((n, x) => n + (plain([x]).length || 2), 0) }, isReverse: false };
   const made = await createExtract(plugin, { selection }).catch(() => undefined);
   const line = text.get('line')!;
   last = { front: seen(line), back: seen(back), said: (session.get(noticesKey) ?? []).map((n: any) => n.message), standsDown: !!session.get('plugin_operation_active') };
@@ -116,6 +119,22 @@ describe('an extract', () => {
     });
   }
 
+  // 2026-12-30, the third review; RemNote was seen to give 7 to 9 for a formula at 7.
+  const formula = { i: 'x', text: 'E=mc^2' }, picture = { i: 'i', url: 'u' }, reference = { i: 'q', _id: 'r' };
+  for (const [what, o, front, back] of [
+    ['a formula', { line: ['energy ', formula, ' of mass'], words: [formula], start: 7 }, 'energy <x>* of mass', ''],
+    ['the second of two pictures', { line: ['see ', picture, ' and ', picture, ' here'], words: [picture], start: 11 }, 'see <i> and <i>* here', ''],
+    ['a reference', { line: ['see ', reference, ' here'], words: [reference], start: 4 }, 'see <q>* here', ''],
+    ['a formula that is the whole line', { line: [formula], words: [formula], start: 0 }, '<x>*', ''],
+    ['a formula on the back', { line: ['gap'], back: ['is ', formula], words: [formula], start: 8 }, 'gap', 'is <x>*'],
+    ['a formula among words, with them', { line: ['energy ', formula, ' of mass'], words: ['energy ', formula, ' of'], start: 0 }, '[energy ]<x>[ of]* mass', ''],
+  ] as [string, Case, string, string][]) {
+    it(`has its pin right behind what was selected: ${what}`, async () => {
+      await run(-1, '', true, o);
+      assert.deepEqual([last.front, last.back], [front, back]);
+    });
+  }
+
   it('is kept when only the plugin’s own list could not be written', async () => {
     const { calls, ...end } = await run(-1, '', true, { refuse: allIncrementalRemKey });
     assert.deepEqual([end, last.said], [{ line: 'alpha beta gamma', pinned: true, extract: true, made: true }, []]);
@@ -131,6 +150,11 @@ describe('an extract', () => {
 
   it('whose words could not be marked is kept, and that is said', async () => {
     const { calls, ...end } = await run(-1, '', true, { refuse: 'setText line' });
+    assert.deepEqual([end.extract, end.made, end.pinned, last.said.length], [true, true, false, 1]);
+  });
+
+  it('… nor when its line cannot be read again for that', async () => {
+    const { calls, ...end } = await run(-1, '', true, { refuse: 'the line read again' });
     assert.deepEqual([end.extract, end.made, end.pinned, last.said.length], [true, true, false, 1]);
   });
 

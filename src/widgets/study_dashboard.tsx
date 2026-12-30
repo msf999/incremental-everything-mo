@@ -424,6 +424,13 @@ async function chunked<T, R>(
 // Loaders
 // ---------------------------------------------------------------------------
 
+/** FORK (2026-12-28; one function since 2026-12-30): a Rem with both tags holds the same reviews under each. They count once. */
+function notCountedYet(dismHistory: IncrementalRep[], incHistory: IncrementalRep[]): IncrementalRep[] {
+    const key = (entry: IncrementalRep) => `${entry?.date}|${entry?.eventType ?? ''}`;
+    const counted = new Set(incHistory.map(key));
+    return dismHistory.filter((entry) => !counted.has(key(entry)));
+}
+
 async function loadRemData(
     _plugin: ReturnType<typeof usePlugin>,
     rem: PluginRem
@@ -434,11 +441,7 @@ async function loadRemData(
         rem.getCards().catch(() => [] as Card[]),
     ]);
     const incHistory = isInc ? await readIncHistoryRaw(rem) : [];
-    // FORK (2026-12-28): a Rem with both tags holds the same reviews under each. They count once.
-    const counted = new Set(incHistory.map((entry) => `${entry?.date}|${entry?.eventType ?? ''}`));
-    const dismHistory = (isDism ? await readDismHistoryRaw(rem) : []).filter(
-        (entry) => !counted.has(`${entry?.date}|${entry?.eventType ?? ''}`)
-    );
+    const dismHistory = notCountedYet(isDism ? await readDismHistoryRaw(rem) : [], incHistory); // FORK (2026-12-28)
     return {
         id: rem._id,
         parentId: rem.parent || null,
@@ -607,7 +610,7 @@ async function loadDocumentData(
                 isInc,
                 isDism,
                 incHistory,
-                dismHistory,
+                dismHistory: notCountedYet(dismHistory, incHistory), // FORK (2026-12-30)
                 cards,
             };
             remDataById[id] = rd;
