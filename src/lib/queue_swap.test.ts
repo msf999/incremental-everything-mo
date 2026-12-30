@@ -4,69 +4,99 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { QueueSlotSwap } from './consts';
 
-const { orderForAnother, remInSlot, slotOf, newSlotId } = require('./queue_swap') as typeof import('./queue_swap');
+const { orderForAnother, asideAfter, remInSlot, slotOf, newSlotId } = require('./queue_swap') as typeof import('./queue_swap');
 
 const items = (n: number) => Array.from({ length: n }, (_, i) => ({ remId: `r${i}` }));
 const ids = (list: { remId: string }[]) => list.map((x) => x.remId);
-const options = { inOrder: false, weightK: 2.3026 };
+/** The owner's Sorting Criteria: a fifth of the list is mixed. */
+const options = { inOrder: false, randomness: 0.2, weightK: 2.3026 };
+const all = { ...options, randomness: 1 };
+const none = { ...options, randomness: 0 };
 
 describe('the order Another draws from', () => {
-  it('is a new shuffle each time, of everything due', () => {
+  it('is a new list each time, of everything due', () => {
     const firsts = new Set<string>();
     for (let i = 0; i < 200; i++) {
-      const order = orderForAnother(items(20), [], options);
+      const order = orderForAnother(items(20), [], all);
       assert.deepEqual(ids(order).sort(), ids(items(20)).sort());
       firsts.add(order[0].remId);
     }
     assert.ok(firsts.size > 10, `only ${firsts.size} different items came first`);
   });
 
-  it('favours a higher priority', () => {
+  // (2026-12-30, owner request) Until then all of it was mixed, whatever the Sorting Criteria said.
+  it('mixes as much as the Sorting Criteria say: the most important one comes first four times in five', () => {
+    let first = 0;
+    const others = new Set<string>();
+    for (let i = 0; i < 4000; i++) {
+      const id = orderForAnother(items(100), [], options)[0].remId;
+      if (id === 'r0') first++;
+      else others.add(id);
+    }
+    assert.ok(first > 3100 && first < 3500, `${first} of 4000`);
+    assert.ok(others.size > 40, `and else one of ${others.size}`);
+    assert.deepEqual(ids(orderForAnother(items(100), [], none)), ids(items(100)), 'nothing mixed: by priority');
+  });
+
+  it('favours a higher priority also among those it mixes', () => {
     let top = 0;
     let bottom = 0;
     for (let i = 0; i < 4000; i++) {
-      const place = Number(orderForAnother(items(100), [], options)[0].remId.slice(1));
+      const place = Number(orderForAnother(items(100), [], all)[0].remId.slice(1));
       if (place < 20) top++;
       if (place >= 80) bottom++;
     }
     assert.ok(top > 3 * bottom, `${top} from the top fifth, ${bottom} from the bottom fifth`);
   });
 
-  it('puts the last few set aside at the end, oldest first, and the older ones back in the shuffle', () => {
-    const aside = ['r9', 'r3', 'r8', 'r1', 'r0', 'r5', 'r2'];
-    let olderCameEarly = false;
-    for (let i = 0; i < 300; i++) {
-      const order = ids(orderForAnother(items(12), aside, options));
-      assert.deepEqual(order.slice(-5), ['r8', 'r1', 'r0', 'r5', 'r2']);
-      if (['r9', 'r3'].includes(order[0])) olderCameEarly = true;
+  it('puts what was set aside at the end, all of it, oldest first', () => {
+    const aside = ['r9', 'r3', 'r8', 'gone', 'r1', 'r0', 'r5', 'r2'];
+    for (let i = 0; i < 100; i++) {
+      assert.deepEqual(ids(orderForAnother(items(12), aside, options)).slice(-7), ['r9', 'r3', 'r8', 'r1', 'r0', 'r5', 'r2']);
     }
-    assert.ok(olderCameEarly);
   });
 
   /** Another pressed `presses` times in a queue with `n` due: what was on screen. */
-  const run = (n: number, presses: number, inOrder = false) => {
+  const run = (n: number, presses: number, over: Partial<typeof options> = {}) => {
+    const how = { ...options, ...over };
     let shown = 'r0';
     let aside: string[] = [];
     const seen = [shown];
     for (let i = 0; i < presses; i++) {
-      const next = orderForAnother(items(n).filter((x) => x.remId !== shown), aside, { ...options, inOrder })[0].remId;
-      aside = [...aside.filter((id) => id !== next), shown];
+      const next = orderForAnother(items(n).filter((x) => x.remId !== shown), aside, how)[0].remId;
+      aside = asideAfter(aside, shown, next, how.inOrder);
       shown = next;
       seen.push(shown);
     }
     return seen;
   };
 
-  it('never brings the one just set aside straight back while there is another', () => {
-    for (const n of [3, 4, 6, 12]) {
-      const seen = run(n, 300);
-      for (let i = 2; i < seen.length; i++) assert.notEqual(seen[i], seen[i - 2], `${n} due`);
-      assert.equal(new Set(seen).size, n, 'and shows all of them');
+  it('shows every item once before one comes back', () => {
+    for (const randomness of [0, 0.2, 1]) {
+      for (const n of [3, 7, 40]) assert.equal(new Set(run(n, n - 1, { randomness })).size, n, `${n} due, randomness ${randomness}`);
     }
   });
 
-  it('shuffles a small queue anew, not the same round again', () => {
-    const seen = run(7, 60);
+  it('goes down the priorities, with a surprise here and there', () => {
+    const places = run(1000, 100).map((id) => Number(id.slice(1)));
+    const near = places.filter((place) => place < 120).length;
+    assert.ok(near > 65 && near < 101, `${near} of 101 from the top`);
+    assert.ok(places.some((place) => place > 200), 'and one from further down');
+  });
+
+  it('never brings the one just set aside straight back while there is another, and leaves none out', () => {
+    for (const randomness of [0, 0.2, 1]) {
+      for (const n of [3, 4, 6, 12]) {
+        const seen = run(n, 600, { randomness });
+        for (let i = 2; i < seen.length; i++) assert.notEqual(seen[i], seen[i - 2], `${n} due`);
+        const times = ids(items(n)).map((id) => seen.filter((x) => x === id).length);
+        assert.ok(Math.min(...times) > 600 / n / 3, `${n} due, randomness ${randomness}: ${times}`);
+      }
+    }
+  });
+
+  it('makes the list anew for the next round, not the same round again', () => {
+    const seen = run(7, 60, { randomness: 1 });
     const rounds = [0, 1, 2, 3, 4].map((i) => seen.slice(i * 7, i * 7 + 7).join());
     assert.ok(new Set(rounds).size > 1);
   });
@@ -82,7 +112,7 @@ describe('the order Another draws from', () => {
   it('goes through the whole document there before it comes round again', () => {
     for (const n of [2, 7, 30]) {
       const round = ids(items(n));
-      assert.deepEqual(run(n, 2 * n, true), [...round, ...round, 'r0']);
+      assert.deepEqual(run(n, 4 * n, { inOrder: true }), [...round, ...round, ...round, ...round, 'r0']);
     }
   });
 });

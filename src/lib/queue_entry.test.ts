@@ -252,6 +252,28 @@ describe('Another', () => {
     assert.deepEqual(lost, []);
   });
 
+  // (2026-12-30, owner request: "using the priority settings and mixing we have established")
+  for (const [mixing, how] of [[0, 'nothing mixed'], [0.2, 'a fifth mixed']] as [number, string][]) {
+    it(`goes down the priorities as the Sorting Criteria say (${how}), and brings none back before the last`, async () => {
+      const ids = Array.from({ length: 12 }, (_, i) => `r${String(i).padStart(2, '0')}`);
+      const w = await start({ lag: 4, items: ids.map((id, i) => due(id, 10 + i)), docs: { D: { ids } }, cardsPerRem: 0 });
+      void w.plugin.storage.setSynced('randomness_kb', mixing);
+      await pass(50);
+      w.open('/flashcards/D', 'D', { cards: 30 });
+      await untilAnItemIsUp(w);
+      const seen = [w.onScreen];
+      for (let i = 0; i < 11; i++) {
+        void w.mods.swap.requestAnotherIncRem(w.plugin, w.onScreen);
+        await pass(2500);
+        seen.push(w.onScreen);
+      }
+      // RemNote holds one item for its next slot: that one cannot come here.
+      const held = ids.filter((id) => !seen.slice(0, 11).includes(id));
+      assert.deepEqual([held.length, new Set(seen.slice(0, 11)).size], [1, 11], seen.join(' '));
+      if (mixing === 0) assert.deepEqual(seen.slice(0, 11), ids.filter((id) => id !== held[0]));
+    });
+  }
+
   it('what it set aside comes back after a restart of the plugin as well', async () => {
     const w = await start({ items: mine(), docs: F(50), cardsPerRem: 3 });
     w.open('/flashcards/F', 'F', { cards: 60 });

@@ -15,7 +15,7 @@ import { urgentPriorityLimit } from './consts'; // FORK (Deviation 9)
 import { queueLeftAfterReviewKey, QueueLeftAfterReview, queueReviewedInSessionKey } from './consts'; // FORK (2026-11-14)
 import { queueSwapRequestKey, queueSlotSwapKey, incremReviewStartTimeKey, QueueSwapRequest, QueueSlotSwap } from './consts'; // FORK (Deviation 16)
 import { queueSlotOnScreenKey, QueueSlotOnScreen } from './consts'; // FORK (2026-12-23)
-import { orderForAnother } from './queue_swap'; // FORK (2026-12-23)
+import { asideAfter, orderForAnother } from './queue_swap'; // FORK (2026-12-23; 2026-12-30: the first)
 import { queueRepeatSkippedKey } from './consts'; // FORK (2026-11-14)
 import { queueStaleSkippedKey, QueueStaleSkipped } from './consts'; // FORK (2026-12-07)
 import { currentSubQueueIdKey } from './consts'; // FORK (2026-12-26)
@@ -982,8 +982,8 @@ async function correctStale(plugin: ReactRNPlugin, stale: Map<RemId, Incremental
 }
 
 /**
- * FORK (Deviation 16; a new shuffle since 2026-12-23): what Another shows next — the first of a new
- * shuffle of everything due in this queue (orderForAnother) that its own data confirms. Not the item
+ * FORK (Deviation 16; a new list since 2026-12-23): what Another shows next — the first of a new list of
+ * everything due in this queue, made as a build makes it (orderForAnother), that its own data confirms. Not the item
  * on screen, not the one RemNote holds for its next slot, and nothing this visit has shown already,
  * except what was set aside. Null when there is nothing.
  */
@@ -993,8 +993,9 @@ async function drawAnother(
   onScreen: RemId,
   until: number
 ): Promise<SlimIncRem | null> {
-  const [slim, weightK, deferSpoilers] = await Promise.all([
+  const [slim, randomness, weightK, deferSpoilers] = await Promise.all([
     latestSlim ?? plugin.storage.getSession<SlimIncRem[]>(allIncrementalRemSlimKey),
+    getSortingRandomness(plugin), // FORK (2026-12-30, owner request)
     getWeightSelectionK(plugin),
     getIESetting(plugin, deferSpoilerIncRemsId),
   ]);
@@ -1014,7 +1015,7 @@ async function drawAnother(
     (x) => (inOrder ? place.get(x.remId) ?? Infinity : x.priority),
     (x) => x.nextRepDate
   );
-  const order = orderForAnother(sorted, setAside, { inOrder, weightK });
+  const order = orderForAnother(sorted, setAside, { inOrder, randomness, weightK });
 
   // As in a build: checked in small windows, and one held back by spoiler protection only when
   // there is no other.
@@ -1482,10 +1483,10 @@ export function registerPrefetchTrackers(plugin: ReactRNPlugin) {
     const moveOn = !next && !!state.pending && !state.seen.has(state.pending.remId);
 
     if (next || moveOn) {
-      // The one on screen goes back into the shuffle: still due, and no longer "shown".
+      // The one on screen goes back into the list: still due, and no longer "shown".
       dropFromLists(remId);
       state.seen.delete(remId);
-      setAside = [...setAside.filter((id) => id !== remId), remId];
+      setAside = asideAfter(setAside, remId, next?.remId ?? null, state.info.mode === 'in-order');
       state.dueCount++;
     }
     if (next) {
@@ -1493,7 +1494,6 @@ export function registerPrefetchTrackers(plugin: ReactRNPlugin) {
       // (noteIncRemDisplayed). Marked here, an item the queue moved past before showing it was not
       // offered again in the visit.
       dropFromLists(next.remId);
-      setAside = setAside.filter((id) => id !== next.remId);
       writeSeen(plugin);
       if (state.dueCount > 0) state.dueCount--;
       void plugin.storage.setSession(incremReviewStartTimeKey, Date.now());

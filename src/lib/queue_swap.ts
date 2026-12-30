@@ -5,10 +5,10 @@
  * RemNote decides its next item one slot ahead, so the plugin cannot make it move on to another
  * Incremental Rem. It keeps RemNote's slot instead and changes which Rem its own widgets show there.
  *
- * A new shuffle (2026-12-23, owner request): each press draws from a fresh shuffle of everything due
- * in this queue, and the item set aside goes back in, so it can come up again later. Before, Another
- * took the next item of the queue's own order and dropped the one on screen for the rest of the visit.
- * So one Rem can now be on screen in two slots of a visit, and a slot can no longer be known by its
+ * A new list each time (2026-12-23 and 2026-12-30, owner requests): each press draws from a list made anew of
+ * everything due in this queue, as the queue itself makes it, and the item set aside goes back in, so it can come up
+ * again later. Before, Another took the next item of the queue's own order and dropped the one on screen for the rest
+ * of the visit. So one Rem can now be on screen in two slots of a visit, and a slot can no longer be known by its
  * Rem: GetNextCard numbers every item it hands out (`ieSlot`). RemNote keeps the item as it was given
  * and shows it to the widgets as `queueCardData`, also on the way back with Previous (read in RemNote
  * 1.30's code, and seen live).
@@ -16,9 +16,6 @@
 import { RNPlugin } from '@remnote/plugin-sdk';
 import { currentIncRemKey, queueSlotSwapKey, queueSwapRequestKey, QueueSlotSwap } from './consts';
 import { applyPriorityWeightedLottery } from './sorting';
-
-/** The last few set aside stay out of the next draws: this many, or half of what is due in a small queue. */
-const REST = 5;
 
 export const newSlotId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 
@@ -35,26 +32,36 @@ export function remInSlot(ctx: SlotContext, swap: QueueSlotSwap | null): string 
 }
 
 /**
- * The order Another draws from: a shuffle of all of `due` in which a higher priority is more likely to
- * come early (the queue's own lottery, over the whole list whatever the queue's randomness is). The
- * last few set aside follow, oldest first, so that none comes straight back. `due` is sorted by
- * priority.
+ * The order Another draws from: the list the queue itself would make now (2026-12-30, owner request: "using the
+ * priority settings and mixing we have established"). `due` is sorted by priority, and the queue's own lottery mixes
+ * as much of it as the Sorting Criteria say (`randomness`). Until then all of it was mixed, whatever they said.
  *
- * In Practice in Order it is in the document's order and stays so, and everything set aside waits at
- * the end: pressing on goes through the whole document, then round again. (With only the last few
- * waiting, seven items went 1, 3, 4, 5 and back to 1; the last two were never offered.)
+ * What was set aside follows, oldest first: it comes back once the rest has been shown. With the last five alone
+ * waiting, thirty presses on the owner's 2,029 due items went round the same thirteen.
+ *
+ * In Practice in Order it is in the document's order and stays so: pressing on goes through the whole document,
+ * then round again.
  */
 export function orderForAnother<T extends { remId: string }>(
   due: T[],
   aside: string[],
-  options: { inOrder: boolean; weightK: number }
+  options: { inOrder: boolean; randomness: number; weightK: number }
 ): T[] {
-  const waiting = aside.filter((id) => due.some((x) => x.remId === id));
-  const atTheEnd = options.inOrder ? waiting.length : Math.min(REST, Math.floor(due.length / 2));
-  const last = waiting.slice(Math.max(0, waiting.length - atTheEnd));
-  const order = due.filter((x) => !last.includes(x.remId));
-  if (!options.inOrder) applyPriorityWeightedLottery(order, 1, options.weightK);
-  return [...order, ...last.flatMap((id) => due.filter((x) => x.remId === id))];
+  const byId = new Map(due.map((x): [string, T] => [x.remId, x]));
+  const waiting = aside.flatMap((id) => byId.get(id) ?? []);
+  const order = due.filter((x) => !aside.includes(x.remId));
+  if (!options.inOrder) applyPriorityWeightedLottery(order, options.randomness, options.weightK);
+  return [...order, ...waiting];
+}
+
+/**
+ * What is set aside after a press: the one left joins the others. One that had been set aside is drawn only when all
+ * the rest has been shown (above), so with it a new round begins and the others are back in the list. Not in Practice
+ * in Order, where the oldest first is the document's order.
+ */
+export function asideAfter(aside: string[], left: string, drawn: string | null, inOrder: boolean): string[] {
+  const newRound = !inOrder && drawn !== null && aside.includes(drawn);
+  return [...(newRound ? [] : aside.filter((id) => id !== left && id !== drawn)), left];
 }
 
 export type AnotherIncRemResult =
