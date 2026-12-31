@@ -1382,7 +1382,12 @@ export function registerPrefetchTrackers(plugin: ReactRNPlugin) {
     // FORK (2026-12-30, reproduced live): something has become due (made incremental in another window, synced in) and
     // nothing is ready. A queue without flashcards on its last item has asked for the next one already and was told
     // "nothing": it ended with this one counted and never shown.
-    if (state.info && state.stillDue > before && !hasPrefetchedCandidate(state.info)) scheduleQueuePrefetchRefill(plugin, state.info);
+    // (2026-12-31) At once, and counted among what is still to be served: due in the last second before that item was done
+    // with, it came too late for the refill that waits for a pause, and the rescue had given up by then.
+    if (state.info && state.stillDue > before && !hasPrefetchedCandidate(state.info)) {
+      state.dueCount += state.stillDue - before;
+      if (!refillNowIfDry(plugin, state.info)) scheduleQueuePrefetchRefill(plugin, state.info);
+    }
   });
   // (b) A review was recorded (updateReviewRemData and the offset picker write this mark).
   //     The rem joins the session's reviewed list, which this widget alone writes.
@@ -1490,7 +1495,8 @@ export function registerPrefetchTrackers(plugin: ReactRNPlugin) {
     }
     // Nothing new to put in this slot, but RemNote holds one more for its next slot: move on to it.
     const held = state.pending && !state.seen.has(state.pending.remId) ? state.pending.remId : null;
-    const moveOn = movesOnToHeld(held, drawn?.remId ?? null, setAside); // FORK (2026-12-30): also before what was set aside
+    const inDocument = state.info.mode === 'in-order' ? Array.from(state.scopeSet ?? []) : undefined; // FORK (2026-12-31)
+    const moveOn = movesOnToHeld(held, drawn?.remId ?? null, setAside, inDocument); // FORK (2026-12-30): also before what was set aside
     const next = moveOn ? null : drawn;
 
     if (next || moveOn) {

@@ -128,6 +128,11 @@ describe('an extract', () => {
     ['a formula that is the whole line', { line: [formula], words: [formula], start: 0 }, '<x>*', ''],
     ['a formula on the back', { line: ['gap'], back: ['is ', formula], words: [formula], start: 8 }, 'gap', 'is <x>*'],
     ['a formula among words, with them', { line: ['energy ', formula, ' of mass'], words: ['energy ', formula, ' of'], start: 0 }, '[energy ]<x>[ of]* mass', ''],
+    // 2026-12-31, the fourth review.
+    ['words, then a formula', { line: ['the energy ', formula, ' of mass'], words: ['energy ', formula], start: 4 }, 'the [energy ]<x>* of mass', ''],
+    ['… as RemNote gives them', { line: ['the energy ', formula, ' of mass'], words: [{ i: 'm', text: 'energy ', elementId: '1' }, { ...formula, elementId: '2' }], start: 4 }, 'the [energy ]<x>* of mass', ''],
+    ['a formula and the space behind it', { line: ['the energy ', formula, ' of mass'], words: [formula, ' '], start: 11 }, 'the energy <x>[ ]*of mass', ''],
+    ['two formulas with a space between', { line: ['a ', formula, ' ', formula, ' c d'], words: [formula, ' ', formula], start: 2 }, 'a <x>[ ]<x>* c d', ''],
   ] as [string, Case, string, string][]) {
     it(`has its pin right behind what was selected: ${what}`, async () => {
       await run(-1, '', true, o);

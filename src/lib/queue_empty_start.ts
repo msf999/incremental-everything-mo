@@ -144,7 +144,10 @@ export function rescueEmptyQueueStart(
         }
         const screen = await readQueueScreen(plugin, info);
         if (screen !== 'empty') {
-          if (screen === 'busy') settled.add(key);
+          // FORK (2026-12-31, reproduced live): only when it is an item of ours that is on the screen. After a restart of the
+          // plugin its first answer is "nothing", with the item up that RemNote held: settled by that one, the queue ended with
+          // everything else still due. Not settled, the next "nothing" may start a rescue again.
+          if (screen === 'busy' && probe.answeredWithIncRem()) settled.add(key);
           return;
         }
         if (!renewed() && pops >= MAX_POPS) { // FORK (2026-12-23): `renewed`

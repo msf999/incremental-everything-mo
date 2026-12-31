@@ -34,7 +34,6 @@ import {
   extractEditorTargetKey,
   queueShownDocumentKey,
   QueueShownDocument,
-  INC_REM_PREVIEW_FRESH_MS,
   IncRemPreviewOpen,
   incRemPreviewOpenKey,
   queueWidgetInstanceKey,
@@ -100,6 +99,12 @@ async function look(plugin: RNPlugin): Promise<void> {
   }
 }
 
+/**
+ * What a piece of rich text is: its kind, and its id, text or address. (2026-12-31) Two copies of one thing are told by this:
+ * what the editor gives as selected carries an `elementId` on each piece, which the Rem's own text does not have.
+ */
+export const whatItIs = (item: any): string => JSON.stringify([item?.i, item?._id ?? item?.text ?? item?.url]);
+
 const plain = (text: RichTextInterface | undefined): string =>
   (text ?? []).map((item: any) => (typeof item === 'string' ? item : item.i === 'm' ? item.text || '' : '')).join('');
 
@@ -109,8 +114,14 @@ export async function wordsSelectedInQueue(plugin: RNPlugin): Promise<TextSelect
   if (!now || Date.now() - now.at > KEPT_MAX_MS || now.at < queueItemChangedAt()) return undefined;
   const words = plain(now.selection.richText);
   const rem = await plugin.rem.findOne(now.selection.remId);
-  if (!words || !rem || !(plain(rem.text).includes(words) || plain(rem.backText).includes(words))) return undefined;
-  return now.selection;
+  if (!rem || !now.selection.richText.length) return undefined;
+  const sides = [rem.text, rem.backText];
+  // (2026-12-31) A formula, a picture or a reference alone has no words: is the thing itself still in the line? Thrown away,
+  // Opt+X on a formula asked to dismiss the item.
+  const stillThere = words
+    ? sides.some((side) => plain(side).includes(words))
+    : now.selection.richText.every((item) => sides.some((side) => side?.some((one) => whatItIs(one) === whatItIs(item))));
+  return stillThere ? now.selection : undefined;
 }
 
 /** They have been extracted. */
@@ -138,8 +149,16 @@ export function forgetWordsSelectedInQueue(): void {
 //    leftover scrolls out of the frame with its line.
 // In RemNote's phone and tablet apps the view can be typed into (ExtractViewer), so there it counts.
 
+/**
+ * (2026-12-31, reproduced live with answers that took 0.4 s) The popup says "I am open" four times a second. Its last word was
+ * believed for 0.7 s, counted from when all the questions below were answered: with RemNote standing still for half a second it
+ * looked like an old one, and Cmd/Ctrl+→ in a line being typed recorded a review. Too long costs one press that does nothing.
+ */
+const PREVIEW_BELIEVED_MS = 3000;
+
 export async function isLeftInQueueView(plugin: RNPlugin): Promise<boolean> {
   if (isMobileApp) return false;
+  const asked = Date.now();
   const [{ remId }, shownDocument, pane, editing, preview, drawn] = await Promise.all([
     incRemOnQueueScreen(plugin),
     plugin.focus.getFocusedPortal(),
@@ -151,7 +170,7 @@ export async function isLeftInQueueView(plugin: RNPlugin): Promise<boolean> {
   // (2026-12-26) An item with one ordinary source is shown as that source: the page is another Rem's.
   const page = drawn?.itemId === remId ? drawn?.documentId : remId;
   if (!remId || shownDocument?._id !== page || !pane || editing) return false;
-  if (preview && Date.now() - preview.at < INC_REM_PREVIEW_FRESH_MS) return false;
+  if (preview && asked - preview.at < PREVIEW_BELIEVED_MS) return false;
   const instance = await plugin.storage.getSession<number | null>(queueWidgetInstanceKey);
   const [cursor, frame] = await Promise.all([
     plugin.editor.getCaretPosition().catch(() => undefined),

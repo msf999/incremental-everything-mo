@@ -79,11 +79,18 @@ export function asideAfter(
  * (2026-12-30, owner request). That item is never drawn, so that it does not come twice. But once all the others had been
  * shown Another brought back what had been set aside before that one had been seen at all, and of three items it went to
  * and fro between two. So it comes before what was set aside, or in its turn when it was set aside itself.
+ *
+ * `inDocument` (2026-12-31): the document's order, for Practice in Order. Without flashcards RemNote always holds the next item
+ * of the document there, so with a b c d e Another went from a to c, and b came last.
  */
-export function movesOnToHeld(held: string | null, drawn: string | null, aside: string[]): boolean {
+export function movesOnToHeld(held: string | null, drawn: string | null, aside: string[], inDocument?: string[]): boolean {
   if (!held) return false;
   if (!drawn) return true;
   const turnOf = (id: string) => aside.indexOf(id); // -1: never set aside
+  if (inDocument && turnOf(held) < 0 && turnOf(drawn) < 0) {
+    const place = inDocument.indexOf(held);
+    return place >= 0 && place < inDocument.indexOf(drawn);
+  }
   return turnOf(drawn) >= 0 && turnOf(held) < turnOf(drawn);
 }
 
@@ -97,7 +104,8 @@ export type AnotherIncRemResult =
   /** No answer within 6 s: the plugin is still starting. */
   | { outcome: 'timeout' };
 
-export const NO_OTHER_ITEM_MESSAGE = 'This is the only Incremental Rem due in this queue.';
+// (2026-12-31) Not "the only one due": what this visit has shown already is due as well, and the counter says so.
+export const NO_OTHER_ITEM_MESSAGE = 'No other Incremental Rem is left for this visit to the queue.';
 export const ANOTHER_TIMEOUT_MESSAGE = 'Could not fetch another item — please try again.';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

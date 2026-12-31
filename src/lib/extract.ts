@@ -18,6 +18,7 @@ import {
 import { currentIncRemKey, powerupCode } from './consts'; // FORK (2026-12-28): powerupCode
 import { isQueuePage } from './queue_url'; // FORK (2026-12-28)
 import { sayNotSaved } from './notice'; // FORK (2026-12-28)
+import { whatItIs } from './queue_text_selection'; // FORK (2026-12-31)
 import { endOperationSuppression } from './operation_suppression'; // FORK (2026-12-28)
 import { initIncrementalRem } from '../register/powerups';
 import {
@@ -276,10 +277,13 @@ export const createExtract = async (
       }
       return cursor + Math.max(0, textAt - text);
     };
+    // (2026-12-31, reproduced live) The words' own place: with a formula in front of them the selection begins before them, and
+    // the mark went to the same words nearer to the formula.
+    const wordsStart = r_start + cursorAt(selection.richText as RichTextInterface, 0);
     const nearest = (rt: RichTextInterface, all: string, offset: number) => {
       let best = { at: -1, off: Infinity };
       for (let at = selStr ? all.indexOf(selStr) : -1; at >= 0; at = all.indexOf(selStr, at + 1)) {
-        const off = Math.abs(offset + cursorAt(rt, at) - r_start);
+        const off = Math.abs(offset + cursorAt(rt, at) - wordsStart);
         if (off < best.off) best = { at, off };
       }
       return best;
@@ -290,15 +294,14 @@ export const createExtract = async (
     // It goes right behind the thing itself, the one nearest to where the selection ends; at the end of the line, as
     // before, should that not be found.
     if (!selStr) {
-      const what = (item: any) => JSON.stringify([item?.i, item?._id ?? item?.text ?? item?.url]);
-      const selected = what(selection.richText[selection.richText.length - 1]);
+      const selected = whatItIs(selection.richText[selection.richText.length - 1]);
       const r_end = Math.max(selection.range.start, selection.range.end);
       let best = { back: false, behind: frontText.length, off: Infinity };
       const look = (rt: RichTextInterface, back: boolean, cursor: number) =>
         rt.forEach((item, i) => {
           cursor += rtPlainStr([item]).length || 2;
           const off = Math.abs(cursor - r_end);
-          if (what(item) === selected && off < best.off) best = { back, behind: i + 1, off };
+          if (whatItIs(item) === selected && off < best.off) best = { back, behind: i + 1, off };
         });
       look(frontText, false, 0);
       look(backText, true, backStarts);
@@ -334,15 +337,29 @@ export const createExtract = async (
     // Process rich text using text-only positions (non-text nodes have length
     // 0 and pass through unchanged). This avoids any mismatch with RemNote's
     // cursor model for pins.
+    // FORK (2026-12-31, reproduced live): the pin goes behind all that was selected. "energy E" had it between the word and the
+    // formula. So many things that are no text were selected behind the last words:
+    const isText = (item: any) => rtPlainStr([item]).length > 0;
+    const behindWords = selection.richText.length - 1 - (selection.richText as any[]).map(isText).lastIndexOf(true);
     const processRichText = (
       richText: RichTextInterface,
       localStart: number,
       localEnd: number
     ): RichTextInterface => {
       const newArray: any[] = [];
+      const pin = { i: 'q', _id: extractRem._id, pin: true };
       let currIdx = 0;
       let pinInserted = false;
+      let toCome = 0; // of those, still to come before the pin
       for (const item of richText) {
+        if (toCome > 0 && isText(item)) {
+          newArray.push(pin); // the line has changed since: right here, then
+          toCome = 0;
+        } else if (toCome > 0) {
+          newArray.push(item);
+          if (--toCome === 0) newArray.push(pin);
+          continue;
+        }
         const isString = typeof item === 'string';
         const textNode = isString ? { i: 'm' as const, text: item } : (item as any);
         const nodeLen = textNode.i === 'm' ? textNode.text?.length || 0 : 0;
@@ -351,7 +368,7 @@ export const createExtract = async (
           // Non-text node: insert the new pin here if the selection ends
           // exactly at this point
           if (!pinInserted && currIdx >= localEnd && localEnd > localStart) {
-            newArray.push({ i: 'q', _id: extractRem._id, pin: true });
+            newArray.push(pin);
             pinInserted = true;
           }
           newArray.push(item);
@@ -375,7 +392,8 @@ export const createExtract = async (
               [RICH_TEXT_FORMATTING.HIGHLIGHT]: 6, // RemColor.Blue = 6
             });
             if (nodeEnd >= localEnd) {
-              newArray.push({ i: 'q', _id: extractRem._id, pin: true });
+              toCome = relEnd === nodeLen ? behindWords : 0;
+              if (toCome === 0) newArray.push(pin);
               pinInserted = true;
             }
             if (relEnd < nodeLen) {
@@ -385,8 +403,8 @@ export const createExtract = async (
           currIdx += nodeLen;
         }
       }
-      if (!pinInserted && localEnd <= currIdx && localStart < currIdx) {
-        newArray.push({ i: 'q', _id: extractRem._id, pin: true });
+      if (toCome > 0 || (!pinInserted && localEnd <= currIdx && localStart < currIdx)) {
+        newArray.push(pin);
       }
       return newArray;
     };

@@ -160,6 +160,28 @@ describe('the words selected in the queue', () => {
     assert.equal(await selected(), undefined);
   });
 
+  it('can be a formula, a picture or a reference alone (2026-12-31)', async () => {
+    // What RemNote gives as selected says more of a piece than its Rem does: seen {"i":"x","text":"E","elementId":"2"}.
+    for (const piece of [{ i: 'x', text: 'E=mc^2' }, { i: 'i', url: 'u' }, { i: 'q', _id: 'r' }]) {
+      rems.line = { text: ['energy ', piece, ' of mass'] };
+      const given = { ...piece, elementId: '2' };
+      event(9); // the caret first: selected anew
+      event();
+      await pause(5);
+      event(7, 9);
+      live = { type: 'Text', remId: 'line', richText: [given], range: { start: 7, end: 9 }, isReverse: false };
+      event(7, 9);
+      await pause(20);
+      live = undefined;
+      event();
+      await pause(5);
+      assert.deepEqual(await selected(), [given]);
+      rems.line = { text: ['energy ', { ...piece, text: 'another', url: 'another', _id: 'another' }, ' of mass'] };
+      assert.equal(await selected(), undefined, 'and must still be there too');
+      forgetWordsSelectedInQueue();
+    }
+  });
+
   it('are used once, until they are selected anew', async () => {
     await select(4, 22);
     forgetWordsSelectedInQueue();
