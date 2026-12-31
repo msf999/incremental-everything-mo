@@ -87,6 +87,34 @@ describe('a dismissal is taken up (the button, Opt+X, Dismiss Rem, Remove from Q
   });
 });
 
+describe('after a restart in the middle of a job (2026-12-31)', () => {
+  it('nothing stands down for that job any more', async () => {
+    const w = makeWorld({ items: [due('a', 1)], docs: {} });
+    w.session.set('plugin_operation_active', true); // session storage outlives the plugin
+    require('../register/tracker').registerIncrementalRemTracker(w.plugin);
+    await pass(100);
+    assert.equal(w.session.get('plugin_operation_active'), false);
+  });
+});
+
+describe('"Bring it back" that cannot be done (2026-12-31)', () => {
+  it('is said, and which job it was, so that the button can be pressed again', async () => {
+    const w = makeWorld({ items: [due('a', 1)], docs: {} });
+    w.plugin.rem.findOne = async (id: string) => ({
+      _id: id, text: ['The item'], parent: null, hasPowerup: async (code: string) => code === C.dismissedPowerupCode,
+      getPowerupProperty: async () => '', getPowerupPropertyAsRichText: async () => [],
+    });
+    require('../register/tracker').registerIncrementalRemTracker(w.plugin);
+    require('./notice').registerNoticeHost(w.plugin);
+    await pass(5000);
+    void require('./incremental_rem/review_jobs').enqueueReviewJob(w.plugin, { id: 'job', kind: 'bringBack', remId: 'a', confirmedAt: Date.now() });
+    await pass(20_000);
+    const [said] = w.session.get(C.noticesKey);
+    assert.deepEqual([said.title, said.message], ['Not brought back', '"The item" could not be brought back. It is still dismissed.']);
+    assert.deepEqual(w.session.get(C.failedReviewJobsKey), [{ id: 'job', remId: 'a' }]);
+  });
+});
+
 describe('the load of the list, refused once at the start', () => {
   for (const [what, job] of [['nothing else going on', false], ['a job running when it is tried again', true]] as const)
     it(`is made up for: ${what}`, async () => {

@@ -30,7 +30,7 @@
 // call registerQueueItemTracking. In any other frame they stay 0 and only rule 1 applies.
 
 import { AppEvents, QueueItemType, RNPlugin } from '@remnote/plugin-sdk';
-import { currentIncRemKey, queueRowActionKey, QueueRowAction } from './consts';
+import { currentIncRemKey, dismissedItemShownKey, DismissedItemShown, queueRowActionKey, QueueRowAction } from './consts';
 import { actionWorksOn } from './action_guard'; // (2026-12-26)
 import { trackAgain } from './track'; // (2026-12-28)
 
@@ -111,7 +111,18 @@ export async function incRemOnQueueScreen(plugin: RNPlugin): Promise<QueueItemOn
 }
 
 /**
- * The same for a command that opens or shows something: waits until the item has settled, at most
+ * (2026-12-31) The dismissed item on the queue's screen, gone back to with Previous or Cmd+Z: its card says so itself
+ * (components/DismissedItem.tsx) and takes the name of the item left away. Undefined on any other screen.
+ */
+export async function dismissedItemOnScreen(plugin: RNPlugin): Promise<string | undefined> {
+  if ((await plugin.queue.getCurrentQueueScreenType()) !== QueueItemType.Plugin) return undefined;
+  if (await plugin.storage.getSession<string>(currentIncRemKey)) return undefined;
+  const shown = await plugin.storage.getSession<DismissedItemShown | null>(dismissedItemShownKey);
+  return shown && shown.at >= loadedAt ? shown.remId : undefined;
+}
+
+/**
+ * incRemOnQueueScreen for a command that opens or shows something: waits until the item has settled, at most
  * 2.5 s, so that it opens for the item now on screen and not for the one just left.
  */
 export async function settledIncRemOnQueueScreen(plugin: RNPlugin): Promise<string | undefined> {

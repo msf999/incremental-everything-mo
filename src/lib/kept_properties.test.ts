@@ -119,7 +119,8 @@ describe('the Rotation and the priority to keep', () => {
     let asked = 0;
     const once = { ...rem, getPowerupPropertyAsRichText: async (c: string, s: string) => (s === rotationSlotCode && !asked++ ? [] : rem.getPowerupPropertyAsRichText(c, s)) };
     await transferToDismissed(w.plugin, once, [review(9)] as any);
-    assert.deepEqual([asked, w.mark().rotation], [2, 'every 3 months']);
+    // (2026-12-31) The third time is for what "Bring it back" writes again (bring_back.test.ts).
+    assert.deepEqual([asked, w.mark().rotation], [3, 'every 3 months']);
   });
 
   it('are no reason to stop a dismissal: the reviews are kept without the one that is refused, or without both', async () => {

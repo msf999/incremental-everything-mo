@@ -93,6 +93,21 @@ export async function addDismissalToIncrementalHistory(plugin: RNPlugin, remId: 
     await plugin.storage.setSynced(HISTORY_KEY, historyRaw);
 }
 
+/** FORK (2026-12-31): a dismissal by mistake, brought back (incremental_rem/bring_back.ts): the list no longer speaks of it. */
+export async function takeDismissalOffIncrementalHistory(plugin: RNPlugin, remId: RemId) {
+    const historyRaw = (await plugin.storage.getSynced<IncrementalHistoryData[]>(HISTORY_KEY)) || [];
+    const isIt = (x: IncrementalHistoryData) => x.remId === remId && (!!x.wasDismissed || x.eventType === 'dismissed');
+    if (!historyRaw.some(isIt)) return;
+    await plugin.storage.setSynced(
+        HISTORY_KEY,
+        historyRaw.flatMap((x) => {
+            if (!isIt(x)) return [x];
+            const { wasDismissed, ...rest } = x;
+            return x.eventType === 'dismissed' ? [] : [rest];
+        })
+    );
+}
+
 /**
  * Adds a "created" event to the incremental history log.
  * Unlike the review helper, this never deduplicates — creation is a one-time event.

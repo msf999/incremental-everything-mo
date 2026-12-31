@@ -245,7 +245,7 @@ import { formatQueueDiagnostics } from '../lib/queue_diagnostics'; // FORK (2026
 import { isQueuePage } from '../lib/queue_url'; // FORK (2026-12-26)
 import { incRemPreviewWidgetId, incRemPreviewOpenKey, IncRemPreviewOpen, INC_REM_PREVIEW_FRESH_MS } from '../lib/consts'; // FORK (2026-11-14)
 import { queueStaleSkippedKey, queueRepeatSkippedKey, QueueStaleSkipped } from '../lib/consts'; // FORK (2026-12-07, review R1)
-import { incRemOnQueueScreen, queueItemChangedAt, settledIncRemOnQueueScreen } from '../lib/queue_item_on_screen'; // FORK (2026-12-23, R-029)
+import { dismissedItemOnScreen, incRemOnQueueScreen, queueItemChangedAt, settledIncRemOnQueueScreen } from '../lib/queue_item_on_screen'; // FORK (2026-12-23, R-029)
 import { isLeftInQueueView, selectionInQueue } from '../lib/queue_text_selection'; // FORK (2026-12-23; the first 2026-12-30)
 // FORK (2026-11-21): Ctrl+E — the ✎ Edit panel over the queue card (Deviation 19).
 import { extractEditorTargetKey, extractEditorRequestKey, extractEditorRequestAckKey } from '../lib/consts';
@@ -3629,8 +3629,8 @@ export async function registerCommands(plugin: ReactRNPlugin) {
         const reviewTimeSeconds = recordsRep ? (await captureQueueReviewSeconds(plugin)) ?? 0 : 0;
 
         // The move to Dismissed and the powerup removal run in the tracker, a moment after
-        // this command returns (lib/incremental_rem/review_jobs.ts). Upstream's Dismiss BUTTON
-        // does the same; the fork's button (answer_buttons.tsx) still writes before it advances.
+        // this command returns (lib/incremental_rem/review_jobs.ts). The Dismiss BUTTON does the
+        // same, upstream's and the fork's (answer_buttons.tsx).
         // FORK: the job runner there gates the card-priority step on FORK_FEATURES.cardSurface
         // (Deviation 13) and stamps the rep through priorityStampFor (#13).
         await enqueueReviewJob(plugin, {
@@ -3790,6 +3790,8 @@ export async function registerCommands(plugin: ReactRNPlugin) {
           await dismissTargetedIncRems({ queueTarget: plan.target });
         } else if (plan.kind === 'dismiss') {
           await dismissTargetedIncRems({ remIds: plan.remIds });
+        } else if (plan.kind === 'bringBack') {
+          await enqueueReviewJob(plugin, { id: newReviewJobId(plan.remId), kind: 'bringBack', remId: plan.remId, confirmedAt: Date.now() });
         }
       } finally {
         if (acted) lastToggleEndedAt = Date.now();
@@ -3806,7 +3808,8 @@ export async function registerCommands(plugin: ReactRNPlugin) {
   // Rem aside. On RemNote's card-less screens (finished, checkpoints) there is none either:
   // currentIncRemKey still names the last Incremental Rem shown (UPSTREAM_ISSUES #15).
   // Toasts and returns undefined when there is none.
-  const incRemIdForQueueShortcut = async (): Promise<string | undefined> => {
+  // `goesOn` (FORK, 2026-12-31): Next and Skip do go on from the card of a dismissed item (components/DismissedItem.tsx).
+  const incRemIdForQueueShortcut = async ({ goesOn = false } = {}): Promise<string | undefined> => {
     // FORK (2026-12-23, R-029, reproduced live): the item on screen, by RemNote's screen type, and
     // whether it has settled — lib/queue_item_on_screen.ts has the three ways the name is wrong. A
     // press while a button of the answer row is at work, or before the next item has said its
@@ -3846,6 +3849,10 @@ export async function registerCommands(plugin: ReactRNPlugin) {
       }
       noteActionWorksOn(remId); // FORK (2026-12-26): until this shortcut is done, no popup opens for it
       return remId;
+    }
+    if (goesOn && (await dismissedItemOnScreen(plugin))) {
+      await plugin.queue.removeCurrentCardFromQueue();
+      return undefined;
     }
     if ((await plugin.queue.getCurrentCard())?.remId) {
       await plugin.app.toast('This command works on Incremental Rems only — rate flashcards with RemNote’s own keys.');
@@ -3892,7 +3899,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
     // see incRemIdForQueueShortcut. On RemNote's finished screen Opt+T used to record a review
     // of the last Incremental Rem shown, and on a flashcard whose Rem is an Incremental Rem a
     // review of that Rem.
-    const remId = await incRemIdForQueueShortcut();
+    const remId = await incRemIdForQueueShortcut({ goesOn: true });
     if (!remId) return;
     const shownSince = queueItemChangedAt(); // FORK (2026-12-26)
 
@@ -3997,7 +4004,7 @@ export async function registerCommands(plugin: ReactRNPlugin) {
       // incRemIdForQueueShortcut. On RemNote's finished screen this used to call
       // removeCurrentCardFromQueue() there (RemNote's screen changed) with no message, and on
       // a flashcard whose Rem is an Incremental Rem it dropped the card unrated.
-      const remId = await incRemIdForQueueShortcut();
+      const remId = await incRemIdForQueueShortcut({ goesOn: true });
       if (!remId) return;
       const rem = await plugin.rem.findOne(remId);
       if (!rem || !(await rem.hasPowerup(powerupCode))) {

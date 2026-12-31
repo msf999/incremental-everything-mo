@@ -58,6 +58,14 @@ export const NextIcon = ({ size }: { size?: number }) => (
   </StrokeIcon>
 );
 
+/** An arrow turning back: bring it back (components/DismissedItem.tsx). */
+export const UndoIcon = ({ size }: { size?: number }) => (
+  <StrokeIcon size={size}>
+    <path d="M9 14 4 9l5-5" />
+    <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+  </StrokeIcon>
+);
+
 /** A page of text: Open — the Rem, here in RemNote. (↗, NewTabIcon, is a new tab, as upstream's New Tab.) */
 export const OpenIcon = ({ size }: { size?: number }) => (
   <StrokeIcon size={size}>

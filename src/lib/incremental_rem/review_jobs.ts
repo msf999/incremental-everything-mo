@@ -79,6 +79,7 @@ import { addDays } from '../calendar_days'; // FORK (2026-12-26)
 import { sayNotSaved } from '../notice'; // FORK (2026-12-28)
 import { asOneUndoStep } from '../one_undo_step'; // FORK (2026-12-30)
 import { flushIncRemDirtySet } from './persistence'; // FORK (2026-12-31)
+import { bringBackDismissed } from './bring_back'; // FORK (2026-12-31)
 import { untilAnswered } from '../track'; // FORK (2026-12-28)
 import { handleCardPriorityInheritance } from '../card_priority/card_priority_inheritance';
 import { applySchedulerChoice } from '../scheduler_choice';
@@ -185,7 +186,12 @@ export interface RescheduleJob extends ReviewJobBase {
   schedulerChoice?: SchedulerChoice;
 }
 
-export type ReviewJob = EditorReviewJob | QueueNextJob | ManualOffsetJob | DismissJob | RescheduleJob;
+/** FORK (2026-12-31, owner request): a dismissal by mistake, taken back in the queue (./bring_back.ts). */
+export interface BringBackJob extends ReviewJobBase {
+  kind: 'bringBack';
+}
+
+export type ReviewJob = EditorReviewJob | QueueNextJob | ManualOffsetJob | DismissJob | RescheduleJob | BringBackJob;
 
 /** IncRem cache changes collected over a drain: an entry to upsert, or null to remove. */
 export type IncRemCacheChanges = Map<string, IncrementalRem | null>;
@@ -431,6 +437,13 @@ async function carryOut(
   };
   const rem = await plugin.rem.findOne(remId);
   if (!rem) throw new Error('The Rem no longer exists.');
+
+  // FORK (2026-12-31)
+  if (job.kind === 'bringBack') {
+    const entry = await bringBackDismissed(plugin, rem);
+    if (entry) cache.set(remId, entry);
+    return {};
+  }
 
   const incRem = await getIncrementalRemFromRem(plugin, rem);
   if (!incRem) {

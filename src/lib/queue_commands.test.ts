@@ -4,7 +4,10 @@
  */
 import { makeQueue } from './sdk_test_commands';
 import { pause } from './sdk_test_fakes';
-import { nextRepDateSlotCode, powerupCode, queueShownDocumentKey, queueWidgetInstanceKey } from './consts';
+import {
+  currentIncRemKey, dismissedItemShownKey, INC_REM_PREVIEW_BEAT_MS, incRemPreviewOpenKey, nextRepDateSlotCode, powerupCode, queueShownDocumentKey,
+  queueWidgetInstanceKey,
+} from './consts';
 import { after, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -68,6 +71,72 @@ describe('Cmd/Ctrl+→ (2026-12-28)', () => {
     await w.setSession(queueShownDocumentKey, { itemId: 'A', documentId: 'A' });
     await w.press('next-in-queue');
     assert.deepEqual([w.reviews('A'), w.onScreen(), w.toasts], [1, 'B', []]);
+  });
+});
+
+describe('Cmd/Ctrl+→ while typing in the preview (2026-12-31)', () => {
+  for (const ms of [10, 250])
+    it(`is the text’s key, RemNote taking ${ms} ms for an answer`, async () => {
+      const presses = 4; // at as many moments between two "I am open" of the popup
+      let reviews = 0;
+      for (let i = 0; i < presses; i++) {
+        const w = await makeQueue(['A', 'B', 'C']);
+        w.mountMs = 60;
+        await w.setSession(queueWidgetInstanceKey, 7);
+        await w.setSession(queueShownDocumentKey, { itemId: 'A', documentId: 'A' });
+        // What RemNote answers while the caret is in the popup's page of the item (queue_text_selection.ts).
+        Object.assign(w.plugin.focus, { getFocusedRem: async () => ({ _id: 'line', text: ['x'] }), getFocusedPortal: async () => ({ _id: 'A' }) });
+        w.plugin.editor.getCaretPosition = async () => ({ left: 300, top: 300, width: 0, height: 18 });
+        w.plugin.window.getFocusedPaneId = async () => 'pane';
+        w.plugin.widget.getDimensions = async () => ({ left: 100, top: 100, width: 800, height: 600 });
+        // Every call there and back in `ms`, answered from what is true half-way.
+        for (const space of ['focus', 'editor', 'window', 'widget', 'queue', 'storage']) {
+          const from = w.plugin[space];
+          w.plugin[space] = new Proxy(from, { get: (t, k) => (typeof t[k] !== 'function' ? t[k] : async (...a: any[]) => { await pause(ms / 2); const v = await t[k](...a); await pause(ms / 2); return v; }) });
+        }
+        // The popup says "I am open" as widgets/inc_rem_preview.tsx does.
+        const beat = () => void w.plugin.storage.setSession(incRemPreviewOpenKey, { remId: 'A', at: Date.now() });
+        beat();
+        const timer = setInterval(beat, INC_REM_PREVIEW_BEAT_MS);
+        await pause(1200 + (i * INC_REM_PREVIEW_BEAT_MS) / presses);
+        await w.press('next-in-queue');
+        clearInterval(timer);
+        if (w.reviews('A')) reviews++;
+      }
+      assert.equal(reviews, 0, `${reviews} of ${presses} presses recorded a review of the item and took it away`);
+    });
+});
+
+describe('the keys on the card of a dismissed item (2026-12-31)', () => {
+  /** Gone back to: the card says whose it is, and takes away the name of the item left (components/DismissedItem.tsx). */
+  const card = async () => {
+    const w = await makeQueue(['gone', 'B', 'C']);
+    await w.setSession(dismissedItemShownKey, { remId: 'gone', at: Date.now() });
+    await w.setSession(currentIncRemKey, undefined);
+    return w;
+  };
+  for (const key of ['next-in-queue', 'next-in-queue-alt', 'skip-in-queue'])
+    it(`${key} goes on, and records nothing`, async () => {
+      const w = await card();
+      await w.press(key);
+      assert.deepEqual([w.onScreen(), w.reviews('gone'), w.reviews('B'), w.jobs(), w.toasts], ['B', 0, 0, [], []]);
+    });
+  it('Opt+X brings it back, with the first press', async () => {
+    const w = await card();
+    await w.press('toggle-incremental');
+    assert.deepEqual([w.onScreen(), w.jobs(), w.card()], ['gone', ['bringBack gone'], undefined]);
+  });
+  it('they are for the next item once that is on the screen', async () => {
+    const w = await card();
+    w.moveOn();
+    await pause(30);
+    await w.press('next-in-queue-alt');
+    assert.deepEqual([w.reviews('gone'), w.reviews('B'), w.onScreen()], [0, 1, 'C']);
+  });
+  it('Another and Open have nothing to do there', async () => {
+    const w = await card();
+    await w.press('open-incremental-editor');
+    assert.deepEqual([w.onScreen(), w.jobs(), w.toasts.length], ['gone', [], 1]);
   });
 });
 

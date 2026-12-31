@@ -753,11 +753,13 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
             // round, taken out of the key already, were lost with it.
             await showNoticeSurely(plugin, {
               // FORK (2026-12-28): a reschedule is no review, and in the editor and the Rems Table nothing was reviewed.
-              title: isDismissal ? 'Dismissal not saved' : job.kind === 'reschedule' ? 'Not saved' : 'Repetition not saved',
+              title: isDismissal ? 'Dismissal not saved' : job.kind === 'reschedule' ? 'Not saved' : job.kind === 'bringBack' ? 'Not brought back' : 'Repetition not saved',
               message: isDismissal
                 ? `"${name}" could not be dismissed.`
                 : job.kind === 'reschedule'
                 ? `The new date of "${name}" could not be saved.`
+                : job.kind === 'bringBack' // FORK (2026-12-31)
+                ? `"${name}" could not be brought back. It is still dismissed.`
                 : `The review of "${name}" could not be recorded.`,
               detail: err instanceof Error ? err.message : String(err),
               tone: 'error',

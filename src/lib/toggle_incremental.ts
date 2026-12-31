@@ -20,6 +20,7 @@ import { powerupCode } from './consts';
 import { getEffectiveSelection } from './editor_selection';
 import { getIncrementalRemFromRem } from './incremental_rem';
 import { safeRemTextToString } from './pdfUtils';
+import { dismissedItemOnScreen } from './queue_item_on_screen';
 import { QueueCommandTarget, resolveQueueCommandTarget } from './queue_target';
 import { isQueuePage } from './queue_url';
 import { forgetWordsSelectedInQueue, wordsSelectedInQueue } from './queue_text_selection';
@@ -37,6 +38,8 @@ export type TogglePlan =
   | { kind: 'dismissQueueTarget'; target: QueueCommandTarget; why: string }
   /** Dismiss these rems: no review recorded, the queue does not advance. */
   | { kind: 'dismiss'; remIds: string[]; why: string }
+  /** (2026-12-31) The card of a dismissed item: what its button does (components/DismissedItem.tsx). */
+  | { kind: 'bringBack'; remId: string; why: string }
   /** Not before a second press (confirmInQueue); `message` goes on the card of second_press.ts. */
   | { kind: 'ask'; key: string; message: string; why: string }
   /** Nothing to do; `message` is shown as a toast. */
@@ -78,6 +81,8 @@ async function resolveQueuePlan(
   plugin: ReactRNPlugin,
   selection: RemSelection | TextSelection | undefined
 ): Promise<TogglePlan> {
+  const dismissed = selection ? undefined : await dismissedItemOnScreen(plugin);
+  if (dismissed) return { kind: 'bringBack', remId: dismissed, why: 'queue: the card of a dismissed item' };
   const target = await resolveQueueCommandTarget(plugin);
   const plan = await planForQueueTarget(plugin, target, selection);
   const wordsOnCard = !!target.currentCardRemId && target.isTargetingQueueContext && (await wordsSelectedOnCard(plugin));
@@ -239,6 +244,8 @@ export function describeTogglePlan(plan: TogglePlan): string {
     case 'make':
     case 'dismiss':
       return `${plan.kind} ${plan.remIds.length} rem(s) [${plan.remIds.join(', ')}] (${plan.why})`;
+    case 'bringBack':
+      return `bring back ${plan.remId} (${plan.why})`;
     case 'dismissQueueTarget':
       return `dismiss ${plan.target.remId}${plan.target.isActiveIncRemTurn ? ' with its review, then advance' : ''} (${plan.why})`;
     default:

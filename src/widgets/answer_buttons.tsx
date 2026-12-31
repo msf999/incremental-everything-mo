@@ -111,6 +111,7 @@ const offsetToDays = (value: number, unit: OffsetUnit): number => {
   return Math.max(1, target.diff(today, 'day'));
 };
 import { Button } from '../components/buttons/Button';
+import { DismissedButtons } from '../components/DismissedItem'; // FORK (2026-12-31)
 import { getButtonStyles } from '../components/buttons/styles';
 import {
   allIncrementalRemKey,
@@ -340,6 +341,13 @@ export function AnswerButtons() {
 
   const coreData = baseData ? { ...baseData, sessionCache: sessionCacheData } : null;
   shownRemIdRef.current = baseData?.rem?._id; // FORK (Deviation 16)
+  // FORK (2026-12-31): no Incremental Rem here: a dismissed item that one has gone back to, where Another had put it.
+  const isNone = baseData === null;
+  const otherRemId = useTrackerPlugin(async (rp) => {
+    if (!isNone) return undefined;
+    const slot = await rp.widget.getWidgetContext<WidgetLocation.FlashcardAnswerButtons>();
+    return slot ? remInSlot(slot, (await rp.storage.getSession<QueueSlotSwap | null>(queueSlotSwapKey)) ?? null) : undefined;
+  }, [isNone]);
 
   const shieldStatusAsync = useTrackerPlugin(async (rp) => {
     // FORK (Deviation 13): shields disabled — skip the whole computation.
@@ -630,6 +638,7 @@ export function AnswerButtons() {
   }, [currentRemId]);
 
   // ✅ NOW we can do early returns AFTER all hooks are called
+  if (isNone && otherRemId) return <DismissedButtons remId={otherRemId} />; // FORK (2026-12-31)
   if (!coreData) {
     return (
       <div style={{
@@ -1163,7 +1172,11 @@ export function AnswerButtons() {
             // Like "Next", leaving the rem should restore the queue dashboard. Flagged BEFORE advancing (the persistent
             // QueueLoadCard listener consumes it once the next card loads).
             await requestQueueDashboardRefocus(plugin, 'dismiss-button');
-            await plugin.queue.removeCurrentCardFromQueue(true);
+            // FORK (2026-12-31): a refusal here changes nothing about the dismissal, which is under way. Said by the row it
+            // was "this item stays here. Please try again." The card says that it is dismissed (components/DismissedItem.tsx).
+            await plugin.queue.removeCurrentCardFromQueue(true).catch((error) =>
+              console.error('[AnswerButtons] dismissed, but RemNote did not move on', error)
+            );
           })}
           title="Dismiss (Opt+X twice): finish this item for good"
           style={isPhone ? phoneShare() : DESKTOP_ICON_BUTTON}

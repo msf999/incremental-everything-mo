@@ -19,8 +19,8 @@
 // dismissal transfer rely on. Storage stays; only UI/commands/CSS are gated.
 
 import type { ReactRNPlugin } from '@remnote/plugin-sdk';
-import { WidgetLocation } from '@remnote/plugin-sdk';
-import { incRemPreviewWidgetId, INC_REM_PREVIEW_SIZE, SECOND_PRESS_FLOAT } from './consts'; // FORK: its own widgets below
+import { QueueItemType, WidgetLocation } from '@remnote/plugin-sdk'; // FORK (2026-12-31): QueueItemType
+import { dismissedPowerupCode, incRemPreviewWidgetId, INC_REM_PREVIEW_SIZE, SECOND_PRESS_FLOAT } from './consts'; // FORK: its own widgets below
 
 /**
  * One boolean per upstream subsystem. true = behave like upstream.
@@ -928,6 +928,19 @@ export async function registerForkWidgets(plugin: ReactRNPlugin) {
   await plugin.app.registerWidget(incRemPreviewWidgetId, WidgetLocation.Popup, {
     dimensions: { width: INC_REM_PREVIEW_SIZE.width, height: INC_REM_PREVIEW_SIZE.height },
   });
+
+  // FORK (2026-12-31, owner request): an item that was dismissed, gone back to in the queue (components/DismissedItem.tsx). The
+  // queue's own two widgets are for the Incremental tag alone (register/widgets.ts), so its card was empty.
+  for (const [name, location] of [
+    ['dismissed_card', WidgetLocation.Flashcard],
+    ['dismissed_buttons', WidgetLocation.FlashcardAnswerButtons],
+  ] as const) {
+    await plugin.app.registerWidget(name, location, {
+      powerupFilter: dismissedPowerupCode,
+      queueItemTypeFilter: QueueItemType.Plugin,
+      dimensions: { width: '100%', height: 'auto' },
+    });
+  }
 
   // FORK (2026-12-27): "Press Opt+X again to dismiss …", opened and closed by lib/second_press.ts.
   await plugin.app.registerWidget(SECOND_PRESS_FLOAT, WidgetLocation.FloatingWidget, {

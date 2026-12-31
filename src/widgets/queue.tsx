@@ -14,6 +14,7 @@ import { LocalVideoViewer } from '../components/LocalVideoViewer';
 import { NativeVideoViewer } from '../components/NativeVideoViewer';
 import { ExtractViewer } from '../components/ExtractViewer';
 import { IsolatedCardViewer } from '../components/IsolatedCardViewer';
+import { DismissedNotice } from '../components/DismissedItem'; // FORK (2026-12-31)
 import { remToActionItemType } from '../lib/incremental_rem';
 import {
   incrementalQueueActiveKey,
@@ -26,6 +27,7 @@ import {
   defaultVideoPlayerId,
   DefaultVideoPlayer,
   powerupCode,
+  dismissedPowerupCode, // FORK (2026-12-31)
   currentHostDocumentIdKey,
   queueSlotSwapKey, // FORK (Deviation 16)
   QueueSlotSwap,
@@ -433,13 +435,27 @@ export function QueueComponent() {
   }), [remId]);
 
   // If the powerup goes missing while we're mounted, immediately advance the queue.
+  // FORK (2026-12-31): but not from a dismissed item that one has gone back to, in a slot where Another had put it: Previous led
+  // nowhere. It is said there, with "Bring it back" in the answer row (components/DismissedItem.tsx).
+  const [dismissedShown, setDismissedShown] = useState<string | undefined>();
   useEffect(() => {
-    if (hasIncrementalPowerup === false) {
+    if (hasIncrementalPowerup !== false || !remId) return;
+    let cancelled = false;
+    (async () => {
+      const goneBackTo = await plugin.queue
+        .inLookbackMode()
+        .then(async (back) => !!back && !!(await (await plugin.rem.findOne(remId))?.hasPowerup(dismissedPowerupCode)))
+        .catch(() => false);
+      if (cancelled) return;
+      if (goneBackTo) return setDismissedShown(remId);
       // FORK (#18): shares the one-advance guard with the effect above.
       if (autoAdvancedRef.current) return;
       autoAdvancedRef.current = true;
       plugin.queue.removeCurrentCardFromQueue(true);
-    }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [hasIncrementalPowerup, plugin]);
 
   // FORK (2026-08-14): items that are no longer due are SHOWN, not skipped.
@@ -531,7 +547,7 @@ export function QueueComponent() {
   if (!remId) return null;
 
   // If the powerup is gone, this widget should NOT be rendering anything that covers the flashcard.
-  if (hasIncrementalPowerup === false) return null;
+  if (hasIncrementalPowerup === false) return dismissedShown === remId ? <DismissedNotice remId={remId} /> : null; // FORK (2026-12-31)
 
   if (remAndType?.type === 'rem' && !shouldRenderEditorForRemType) return null;
 
