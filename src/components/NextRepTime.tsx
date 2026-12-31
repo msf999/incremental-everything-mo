@@ -77,7 +77,7 @@ export function NextRepTime(props: NextRepTimeProps): React.ReactElement {
     return () => {
       cancelled = true;
     };
-  }, [props.rem.remId, props.rem.rotation, props.rem.nextRepDate, weekend]);
+  }, [props.rem.remId, props.rem.rotation, props.rem.nextRepDate, props.rem.history, weekend]); // FORK (2026-12-31): the history, for the rhythm
 
   const duration = dayjs.duration(dayjs(nextTime).diff(dayjs()));
   // FORK (2026-12-26): a next date is a day, not a moment. At ten in the evening the one for tomorrow is two

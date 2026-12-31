@@ -511,8 +511,18 @@ function readCalendar(toks: Tok[], text: string): RotationRule | null {
   const asMonthDay = (n: DayOrdinal | number): number | 'last' | null =>
     n === 'last' ? 'last' : typeof n === 'number' && n >= 1 && n <= 31 ? n : null;
 
+  // FORK (2026-12-31): in which order days of the month (d) and months (m) were read that no "of" ties together. See below.
+  let order = '';
+  let [daysRead, monthsRead] = [0, 0];
+  const noteOrder = () => {
+    if (monthDays.length > daysRead) order += 'd';
+    if (monthsFilter.length > monthsRead) order += 'm';
+    [daysRead, monthsRead] = [monthDays.length, monthsFilter.length];
+  };
+
   let i = 0;
   while (i < toks.length) {
+    noteOrder();
     const tok = toks[i];
     const next = toks[i + 1];
     const prev = toks[i - 1];
@@ -734,7 +744,8 @@ function readCalendar(toks: Tok[], text: string): RotationRule | null {
         const after = toks[i + 1];
         let k = i + 2;
         while (after?.t === 'ord' && toks[k]?.t === 'ord') k++; // (2026-12-30) "… of jan, 1st and 3rd mon of jul": the whole run
-        const afterAfter = toks[k];
+        // (2026-12-31) "march 3rd, 5th of october": the last of the run has a month of its own
+        const afterAfter = toks[k]?.t === 'of' && k > i + 2 ? toks[i + 2] : toks[k];
         // (A day written BEFORE its month — "3 march" — is paired by the number's own case and
         // never reaches this one, so a number after a month here belongs to this month.)
         const takesDay =
@@ -770,7 +781,12 @@ function readCalendar(toks: Tok[], text: string): RotationRule | null {
     }
   }
 
+  noteOrder();
+
   const invalid: RotationRule = { kind: 'invalid', text };
+  // FORK (2026-12-31): "first day in march and last day in october", "the 1 of january and the 15 of july". Each day has its own
+  // month, and both were taken for both months: four days a year. Only "of" right between the two ties them together.
+  if (/d+m+d|m+d+m/.test(order) && monthsFilter.length > 1 && uniqueDays(monthDays).length > 1) return invalid;
   if (conflict) {
     // Two different lengths. With calendar words around them the text contradicts itself;
     // on their own they are a compound duration ("2 weeks 3 days") for the duration reader.
@@ -793,6 +809,8 @@ function readCalendar(toks: Tok[], text: string): RotationRule | null {
     if (weekends && (named.namedWeekday || named.classToks.some((c) => c.which !== 'weekend' || c.oneDay))) return null; // "first weekend and monday"
     // A class and a named day together ("weekdays and saturday") is just a list of days.
     const asClass = named.weekdayClass && !named.namedWeekday;
+    // (2026-12-31) "first weekday and first weekend day": two days. As one group of all seven it was the 1st of the month.
+    if (asClass && named.classToks.some((c) => c.which !== named.classToks[0].which)) return null;
     return named.ordinals.map((ordinal) =>
       weekends
         ? { on: 'weekend', ordinal, days: named.classToks[0].days, ...(once ? { once: true as const } : {}) }
@@ -812,7 +830,8 @@ function readCalendar(toks: Tok[], text: string): RotationRule | null {
     return { kind: 'yearly', dates };
   }
   // (2026-12-30) "friday of the month", "once on a weekend of the month": which one? They were every Friday and once a weekend.
-  if (sawMonthWord && !iv && weekdays.length > 0 && wdOrdinals.length === 0) return invalid;
+  // (2026-12-31) "every monday of the month" says which.
+  if (sawMonthWord && !iv && !every && weekdays.length > 0 && wdOrdinals.length === 0) return invalid;
 
   // --- FORK (2026-11-21): a class of days counted, or once per period ------------------
   const onlyClass =
@@ -1057,6 +1076,14 @@ export interface NextRotation {
 const DATELESS_ENTRIES = new Set(['priorityChange', 'importedRep', 'movedRep']);
 
 /**
+ * FORK (2026-12-31): a due date in the history is midnight where it was written. Seven hours further west that is the evening of
+ * the day before: "every 2 weeks on monday", moved once in Sydney and reviewed in Muscat, changed over to the other weeks. Its
+ * noon is the same day anywhere within twelve hours of there. A time of day stays as it is (where RemNote gives no day the due
+ * date is one): no midnight, wherever it was, falls between two quarters of an hour.
+ */
+const sameDayHere = (at: number): number => (at % (15 * 60_000) === 0 ? at + 12 * 3_600_000 : at);
+
+/**
  * FORK (2026-12-30): the date from which a rule that skips weeks or months counts: the due date the item had before the days
  * that were picked once. "Every 2 weeks on monday", pulled forward to a Wednesday in the table and reviewed there, came back
  * on the Monday of the week in between, and stayed in those weeks. An entry with `keepsInterval` holds, as `scheduled`, the
@@ -1064,14 +1091,16 @@ const DATELESS_ENTRIES = new Set(['priorityChange', 'importedRep', 'movedRep']);
  */
 export function rhythmDate(
   due: number,
-  history: { scheduled?: number; keepsInterval?: boolean; skippedFrom?: number; eventType?: string }[] = []
+  history: { scheduled?: number; interval?: number; keepsInterval?: boolean; skippedFrom?: number; eventType?: string }[] = []
 ): number {
   let from = due;
   for (const entry of [...history].reverse()) {
-    if (typeof entry?.skippedFrom === 'number') from = entry.skippedFrom;
+    if (typeof entry?.skippedFrom === 'number') from = sameDayHere(entry.skippedFrom);
     if (DATELESS_ENTRIES.has(entry?.eventType ?? '')) continue;
+    // (2026-12-31) A session added with "Reschedule next repetition" unticked: it moved nothing, and has no interval.
+    if (entry?.eventType === 'externalRep' && entry.interval === undefined) continue;
     if (!entry?.keepsInterval || typeof entry.scheduled !== 'number') break;
-    from = entry.scheduled;
+    from = sameDayHere(entry.scheduled);
   }
   return from;
 }

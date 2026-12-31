@@ -33,6 +33,7 @@ import { resolveRemTextForBreadcrumb } from '../lib/richTextRemRefs';
 import { MAX_NOTE_LENGTH } from '../lib/history_notes';
 import { incRemOnQueueScreen } from '../lib/queue_item_on_screen'; // FORK (2026-12-26)
 import { nextByRotation } from '../lib/rotation'; // FORK (2026-12-30)
+import { calendarDaysUntil } from '../lib/calendar_days'; // FORK (2026-12-31)
 import { getIESetting } from '../lib/settings'; // FORK (2026-12-30)
 
 async function handleRescheduleAndPriorityUpdate(
@@ -84,6 +85,7 @@ const RescheduleInput: React.FC<{ plugin: RNPlugin; remId: string; context: 'que
   const [days, setDays] = useState<string | null>(null);
   const [priority, setPriority] = useState<number | null>(null);
   const [note, setNote] = useState('');
+  const [hasRotation, setHasRotation] = useState(false); // FORK (2026-12-31)
   const [futureDate, setFutureDate] = useState('');
   const [ancestorInfo, setAncestorInfo] = useState<any>(null);
   const [scheduler, setScheduler] = useState<SchedulerPickerValue | null>(null);
@@ -187,7 +189,9 @@ const RescheduleInput: React.FC<{ plugin: RNPlugin; remId: string; context: 'que
       // scheduler chosen below does not move it either, as with an interval typed by hand.
       const byRotation = incRemData ? nextByRotation(incRemData, await getIESetting(plugin, rotationWeekendId)) : null;
       if (byRotation) daysEdited.current = true;
-      setDays(String(byRotation ? Math.round(byRotation.days) : scheduleData?.newInterval || 1));
+      setHasRotation(!!byRotation); // FORK (2026-12-31)
+      // (2026-12-31) In days of the calendar: at nine in the morning "1.5 weeks" is the evening of the tenth day, not the eleventh.
+      setDays(String(byRotation ? calendarDaysUntil(byRotation.date) : scheduleData?.newInterval || 1));
       setPriority(incRemData?.priority ?? 10);
 
       // Fetch ancestor info
@@ -327,7 +331,8 @@ const RescheduleInput: React.FC<{ plugin: RNPlugin; remId: string; context: 'que
           value={scheduler}
           onChange={handleSchedulerChange}
           inherited={inheritedScheduler}
-          hint={schedulerHint(
+          // FORK (2026-12-31): what upstream says here of the dates after this one is not so for an item with a Rotation.
+          hint={hasRotation ? 'This Rem has a Rotation. It decides the dates after this one, the scheduler does not.' : schedulerHint(
             scheduler,
             inheritedScheduler,
             parseInt(days),

@@ -937,3 +937,50 @@ describe('the third review (2026-12-30)', () => {
     assert.equal(next(at(2027, 1, 18, 0), [moved(MON), { date: 1, scheduled: 1, interval: 14 }], at(2027, 1, 18)), '2027-02-01');
   });
 });
+
+describe('the fourth review (2026-12-31)', () => {
+  const words = (text: string) => describeRotation(parseRotation(text)) || 'not understood';
+
+  it('two days of the month with a month each are not both days in both months', () => {
+    for (const text of [
+      'first day in march and last day in october', 'first day of every march and last day of every october', 'the 1 of january and the 15 of july',
+      '1st of every january and 15th of every july', 'day 1 of january and day 15 of july', 'march last day, october first day',
+    ]) assert.equal(words(text), 'not understood', text);
+    for (const [text, shown] of [
+      ['1st and 15th of jan and jul', 'every 1 Jan, 15 Jan, 1 Jul, 15 Jul'], ['jan and jul the 15th', 'every 15 Jan, 15 Jul'],
+      ['first and last day in march and october', 'every 1 Mar, last day of Mar, 1 Oct, last day of Oct'], ['june 7th', 'every 7 Jun'], ['1st of january', 'every 1 Jan'],
+    ]) assert.equal(words(text), shown, text);
+  });
+
+  it('the first weekday and the first weekend day are two days, and not understood', () => {
+    for (const text of ['first weekday and first weekend day of the month', 'last weekday and last weekend day of january']) assert.equal(words(text), 'not understood', text);
+  });
+
+  it('“every monday of the month” is every Monday, as before 1.0.324; which friday “friday of the month” is, nobody knows', () => {
+    assert.equal(words('every monday of the month'), 'every Mon');
+    for (const text of ['friday of the month', 'monday of the month']) assert.equal(words(text), 'not understood', text);
+  });
+
+  it('two dates of the year, the month before the one and behind the other', () => {
+    for (const text of ['march 3rd, 5th of october', 'march 3rd and 5th of october']) assert.ok(['every 3 Mar, 5 Oct', 'not understood'].includes(words(text)), `${text}: ${words(text)}`);
+  });
+
+  const MON = at(2027, 1, 11, 0, 0), WED = at(2026, 12, 30, 0, 0), HOUR = 3_600_000;
+  const next = (history: any[]) => ymd(nextByRotation({ rotation: 'every 2 weeks on monday', nextRepDate: WED, history }, undefined, WED + HOUR)!.date);
+  const picked = { date: WED - 2, scheduled: MON, interval: 0, keepsInterval: true, eventType: 'rescheduledInEditor' };
+
+  it('a day picked once: a session added without a new date leaves the rhythm alone', () => {
+    const session = { date: WED - 1, scheduled: WED, reviewTimeSeconds: 600, eventType: 'externalRep' };
+    assert.equal(next([picked]), '2027-01-11');
+    assert.equal(next([picked, session]), '2027-01-11');
+    assert.equal(next([{ date: 1, scheduled: 1, interval: 14, skippedFrom: MON }, session]), '2027-01-11', 'after a Skip');
+    assert.equal(next([picked, { ...session, interval: 0 }]), '2027-01-04', 'one that did set the date is a new start');
+  });
+
+  it('a day picked once in another time zone is that day here', () => {
+    for (const hours of [-7, 7, -3.5]) {
+      assert.equal(next([{ ...picked, scheduled: MON + hours * HOUR }]), '2027-01-11', `${hours} h`);
+      assert.equal(next([{ date: 1, scheduled: 1, interval: 14, skippedFrom: MON + hours * HOUR }]), '2027-01-11', `a Skip, ${hours} h`);
+    }
+  });
+});

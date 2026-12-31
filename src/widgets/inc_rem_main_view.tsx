@@ -635,9 +635,9 @@ export function IncRemMainView() {
     return ''
       + '<div class="range">Priority ' + bin.range + '</div>'
       + '<div class="series-header" style="color:' + colors.incDue + '">Incremental Rems: ' + incTotal + '</div>'
-      + '<div class="series-detail">Due: ' + bin.incRemDue + ' · Processed: ' + bin.incRemNotDue + ' (' + incPct + '%)</div>'
+      + '<div class="series-detail">Due: ' + bin.incRemDue + ' · Processed: ' + bin.incRemNotDue + ' (' + incPct + '%)</div>'${WITH_CARDS ? `
       + '<div class="series-header" style="color:' + colors.cardDue + '">Rems with Cards: ' + cardTotal + '</div>'
-      + '<div class="series-detail">Due: ' + bin.cardDue + ' · Processed: ' + bin.cardNotDue + ' (' + cardPct + '%)</div>';
+      + '<div class="series-detail">Due: ' + bin.cardDue + ' · Processed: ' + bin.cardNotDue + ' (' + cardPct + '%)</div>'` : ''};
   }
 
   function showTooltip(e, idx) {
