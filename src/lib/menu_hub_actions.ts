@@ -14,6 +14,7 @@ import {
 } from './consts';
 import { safeRemTextToString, getActivePdfForIncRem, getAllPDFsInRem } from './pdfUtils';
 import { initIncrementalRem } from './incremental_rem';
+import { enqueueReviewJob, newReviewJobId } from './incremental_rem/review_jobs'; // FORK (2026-12-31)
 import { confirmNoDuplicateSource } from './duplicate_source';
 import { markRemsAsFreshlyCreated } from './incRemHelpers';
 import { playBranch, playTagged } from './audio_playlist';
@@ -32,7 +33,15 @@ export async function toggleIncrementalRem(plugin: Plugin, remId: string) {
   if (!rem) return;
 
   if (await rem.hasPowerup(powerupCode)) {
-    await rem.removePowerup(powerupCode);
+    // FORK (2026-12-31): by the same job as every other dismissal. Upstream takes the tag off bare: the listener kept the
+    // history a second later, as six undo steps, and nothing did when the plugin stopped within that second.
+    await enqueueReviewJob(plugin, {
+      id: newReviewJobId(rem._id),
+      kind: 'dismiss',
+      remId: rem._id,
+      cardPriorityInheritance: false,
+      confirmedAt: Date.now(),
+    });
     // CSS handles the styling cleanup when the tag is removed.
     await plugin.app.toast('❌ Removed Incremental tag');
     return;

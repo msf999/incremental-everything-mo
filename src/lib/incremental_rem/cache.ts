@@ -338,7 +338,7 @@ async function readIncRems(plugin: RNPlugin, rems: PluginRem[]): Promise<Increme
  * drift is not a disagreement: an IncRem with no next-rep date at all resolves
  * to "due now" (today's midnight), so its live value moves forward every day.
  */
-function sameEntry(stored: IncrementalRem, live: IncrementalRem, startOfToday: number): boolean {
+export function sameEntry(stored: IncrementalRem, live: IncrementalRem, startOfToday: number): boolean { // FORK (2026-12-31): exported
   if (stored.priority !== live.priority) return false;
   if ((stored.rotation ?? '') !== (live.rotation ?? '')) return false; // FORK (Deviation 4): the fork's Rotation slot
   if ((stored.prioritySource ?? 'slot') !== (live.prioritySource ?? 'slot')) return false;
@@ -671,6 +671,13 @@ export async function catchUpIncRemCache(plugin: RNPlugin, why: string): Promise
           continue;
         }
         leftOffOnce.delete(entry.remId);
+        // FORK (2026-12-31): the tag and nothing on it. Taken off and typed again by hand a moment ago, it is filled in from this
+        // list, which has the only copy of what stood on it (register/events.ts, hand_tagged.ts). A history that was emptied in
+        // the Repetition History is another thing: the priority is there.
+        if (old?.history?.length && !entry.history?.length && entry.prioritySource === 'fallback') {
+          underWay.add(entry.remId);
+          continue;
+        }
         if (old && sameEntry(old, entry, startOfToday)) continue;
         changes.set(entry.remId, entry);
         writes.set(entry.remId, toSlim(entry));

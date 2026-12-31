@@ -31,7 +31,7 @@ export function world(o: { priority?: string; rotation?: string; history?: any[]
     [slot(powerupCode, nextRepDateSlotCode)]: [{ i: 'q', _id: 'day' }],
     ...(history ? { [slot(powerupCode, repHistorySlotCode)]: [JSON.stringify(history)] } : {}),
   });
-  const rems: Record<string, { tags: Set<string>; values: Values; parent: string | null }> = {
+  const rems: Record<string, { tags: Set<string>; values: Values; parent: string | null; text?: any[] }> = {
     parent: { tags: new Set([powerupCode]), parent: null, values: inc('23', 'every 2 weeks', [review(50)]) },
     r: o.dismissed
       ? { tags: new Set([dismissedPowerupCode]), parent: 'parent', values: { [slot(dismissedPowerupCode, dismissedHistorySlotCode)]: [JSON.stringify(o.dismissed)] } }
@@ -45,7 +45,7 @@ export function world(o: { priority?: string; rotation?: string; history?: any[]
       return at.values[slot(c, s)];
     };
     return {
-      _id: id, parent: at.parent, text: [id], updatedAt: 1,
+      _id: id, parent: at.parent, text: at.text ?? [id], updatedAt: 1,
       hasPowerup: async (c: string) => at.tags.has(c),
       addPowerup: async (c: string) => void at.tags.add(c),
       // RemNote takes the properties away with the tag.
@@ -84,7 +84,7 @@ export function world(o: { priority?: string; rotation?: string; history?: any[]
     revive: async (options?: any) => (await initIncrementalRem(plugin, rem('r'), options), has()),
     mark: () => { const h = JSON.parse(text(dismissedPowerupCode, dismissedHistorySlotCode) ?? '[]'); return h[h.length - 1]; },
     listen: async () => { registerGlobalRemChangedListener(plugin); await loadIncrementalRemCache(plugin); },
-    changed: () => changed({ remId: 'r' }),
+    changed: (id = 'r') => changed({ remId: id }),
   };
   function has() { return [rems.r.values[slot(powerupCode, prioritySlotCode)]?.[0], rems.r.values[slot(powerupCode, rotationSlotCode)]?.[0]]; }
 }

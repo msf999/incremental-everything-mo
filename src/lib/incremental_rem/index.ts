@@ -22,6 +22,7 @@ import {
   dismissedPowerupCode,
   queueLeftAfterReviewKey, // FORK (2026-11-14)
   rotationWeekendId, // FORK (2026-11-21): which days a Rotation's weekend is
+  skippedAwayFromKey, // FORK (2026-12-31)
 } from '../consts';
 import { recordQueueWidgetEvent } from '../queue_diagnostics'; // FORK (2026-11-14)
 import { nextByRotation } from '../rotation'; // FORK (2026-11-14): Rotation in plain language
@@ -175,7 +176,9 @@ export async function setIncRemPriority(
   // change is no change, and the Priority slot is a child Rem, so on this device the write
   // could leave no trace: mark the Rem dirty directly as well. A no-op while
   // FORK_FEATURES.warmStartCache is off.
-  markIncRemDirty(plugin, rem._id);
+  // (2026-12-31) Not stored from here: the change listener does that for the row, where it is needed. This can run in a popup
+  // or in the Rems Table, and the mark they stored was one more undo step.
+  markIncRemDirty(plugin, rem._id, { stored: false });
 
   if (recordHistory) {
     const parsed = parseInt(String(before ?? '').trim(), 10);
@@ -734,13 +737,15 @@ export async function rescheduleWithoutReview(
     // (2026-12-30) So also with a Rotation that skips weeks or months: from the first date skipped (rhythmDate).
     const last = base[base.length - 1];
     if (last) {
-      const pinned = typeof last.interval !== 'number' && typeof last.nextRepMs === 'number' && typeof last.date === 'number';
+      // (2026-12-31) Not a session added without a new date: it moved nothing, and the scheduler looks past it.
+      const pinned = last.eventType !== 'externalRep' && typeof last.interval !== 'number' && typeof last.nextRepMs === 'number' && typeof last.date === 'number';
       base[base.length - 1] = {
         ...last,
         ...(pinned ? { interval: Math.max(1, Math.round((last.nextRepMs! - last.date) / MS_PER_DAY)) } : {}),
         skippedFrom: last.skippedFrom ?? incRem.nextRepDate,
       };
     }
+    await plugin.storage.setSession(skippedAwayFromKey(incRem.remId), incRem.nextRepDate).catch(() => undefined); // FORK (2026-12-31)
     const saved = await updateSRSDataForRem(plugin, incRem.remId, targetDay, base);
     if (!saved) {
       await sayNotSaved(plugin, 'This item could not be rescheduled. It stays due; please try again.');
@@ -1075,7 +1080,7 @@ export async function registerInKnownHostIndexes(plugin: ReactRNPlugin, rem: Plu
  * Reproduced: a hand-added session dated 14 Aug set First Added to August 14th on a Rem
  * first made incremental on 11 Oct.
  */
-async function firstAddedReference(
+export async function firstAddedReference( // FORK (2026-12-31): exported (bring_back.ts)
   plugin: ReactRNPlugin,
   history: IncrementalRep[] | undefined,
   todayRef: Awaited<ReturnType<typeof getDailyDocReferenceForDate>>
@@ -1359,6 +1364,9 @@ export const getCurrentIncrementalRem = async (plugin: RNPlugin) => {
 
 import { addToIncrementalHistory, addCreationToIncrementalHistory } from '../history_utils';
 
+/** FORK (2026-12-31): the item this frame noted last. Each item of the queue has a frame of its own, but for Another's. */
+let lastNotedAsShown: string | undefined;
+
 /**
  * Sets the current Incremental Rem in session storage.
  *
@@ -1366,10 +1374,14 @@ import { addToIncrementalHistory, addCreationToIncrementalHistory } from '../his
  * @param remId - The rem ID to set as current, or undefined to clear
  */
 export const setCurrentIncrementalRem = async (plugin: RNPlugin, remId: string | undefined) => {
-  if (remId) {
+  // FORK (2026-12-31, reproduced live): once for each item shown, not whenever the queue draws it anew. That happens at every
+  // change of its text, and the list is synced storage, an undo step for RemNote: after a word typed in ✎ Edit the first two
+  // Cmd+Z did nothing, and there was no redo.
+  if (remId && remId !== lastNotedAsShown) {
     // Fire and forget history update
     addToIncrementalHistory(plugin, remId).catch(console.error);
   }
+  if (remId) lastNotedAsShown = remId;
   return await plugin.storage.setSession(currentIncRemKey, remId);
 };
 

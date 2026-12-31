@@ -73,6 +73,9 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
   // the queue to watch. The job watchers below stay: they write the Rem itself, and
   // their cache steps are no-ops there (lib/incremental_rem/cache.ts).
   const superLight = !!opts?.superLight;
+  // FORK (2026-12-31): the flag stands in session storage, which outlives a restart of the plugin. Stopped during a job it
+  // stayed up, and tags put on or taken off by hand were passed over until the plugin's next job had ended.
+  void plugin.storage.setSession(OPERATION_ACTIVE_KEY, false).catch(() => undefined);
 
   // FORK (2026-12-30): the first load gives way to nothing. Refused once at the start and tried again while a job ran, it
   // returned here, which counts as done: no Incremental Rem in any queue until the plugin was restarted.
@@ -610,7 +613,7 @@ export function registerIncrementalRemTracker(plugin: ReactRNPlugin, opts?: { su
               },
             ];
 
-        const saved = await updateSRSDataForRem(plugin as any, remId, newNextRepDate, newHistory);
+        const saved = await updateSRSDataForRem(plugin as any, remId, newNextRepDate, newHistory, undefined, { oneUndoStep: true }); // FORK (2026-12-31): the step
         // FORK (2026-11-15, review 3 #4): a failed save gets no cache patch (the #9 class).
         if (!saved) {
           console.error('[Tracker] intervalBatchSave: the schedule was NOT saved', remId);

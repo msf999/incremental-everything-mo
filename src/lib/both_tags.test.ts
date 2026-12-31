@@ -190,8 +190,8 @@ describe('a dismissal', () => {
     return seen;
   };
 
-  // Synced and local storage too: the sidebar's list and the mark that the Rem has changed, written after the rest, took the
-  // first Cmd+Z, with nothing to see.
+  // Synced and local storage too: the sidebar's list, written after the rest, took the first Cmd+Z, with nothing to see. So did
+  // the mark that the Rem has changed, which is not stored for this any more: the Rem's own time of change tells it.
   it('is one step for RemNote’s undo: all that it writes, and what the change listener adds', async () => {
     const w = world({ history: [old] });
     await w.listen();
@@ -200,7 +200,7 @@ describe('a dismissal', () => {
     await w.changed();
     await pause(300);
     assert.equal(tags(w), dismissedPowerupCode);
-    assert.ok(seen.writes.length >= 5 && /setSynced/.test(`${seen.writes}`) && /setLocal/.test(`${seen.writes}`), `${seen.writes}`);
+    assert.ok(seen.writes.length >= 5 && /setSynced/.test(`${seen.writes}`) && !/setLocal/.test(`${seen.writes}`), `${seen.writes}`);
     assert.deepEqual(seen.writes.filter((x) => x.startsWith('OUTSIDE')), []);
   });
 

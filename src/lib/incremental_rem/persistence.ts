@@ -46,6 +46,7 @@ import { RNPlugin, RemId } from '@remnote/plugin-sdk';
 import { IncrementalRem } from './types';
 import { FORK_FEATURES } from '../fork_gates'; // FORK (Deviation 13, 10297b3 sync)
 import { isSuperLightModeKnownActive } from '../super_light';
+import { asOneUndoStep } from '../one_undo_step'; // FORK (2026-12-31)
 
 /** Bump to invalidate every stored copy after a shape change. */
 export const INCREM_STORE_VERSION = 2; // FORK (2026-12-30): a history entry can carry `rotation`
@@ -58,8 +59,12 @@ const META_KEY_PREFIX = 'increm-store-meta';
 const DIRTY_KEY_PREFIX = 'increm-store-dirty';
 const UPDATED_AT_KEY_PREFIX = 'increm-store-updated-at'; // FORK (2026-12-23, R-041 lead a)
 
-/** At most one dirty-set flush per this interval (a throttle, not a debounce). */
-const DIRTY_FLUSH_THROTTLE_MS = 5000;
+/**
+ * At most one dirty-set flush per this interval (a throttle, not a debounce).
+ * FORK (2026-12-31): 30 s, and not at once either; upstream has 5 s. For RemNote it is an undo step, on top of the value that
+ * has just been typed into a row: the first Cmd+Z did nothing.
+ */
+const DIRTY_FLUSH_THROTTLE_MS = 30_000;
 
 export interface IncRemStoreMeta {
   version: number;
@@ -105,31 +110,50 @@ let markedSinceSnapshot = new Set<RemId>();
 /** FORK (2026-12-23, R-061): marked in this realm since the last catch-up pass (cache.ts). */
 let markedSinceCatchUp = new Set<RemId>();
 let dirtyFlushTimer: ReturnType<typeof setTimeout> | null = null;
-let lastDirtyFlush = 0;
+/** FORK (2026-12-31): each Rem's `updatedAt` as the stored copy has it; undefined until this realm has read or written one. */
+let storedUpdatedAt: Map<RemId, number> | undefined;
 
 /**
  * Records that an IncRem changed, for the next startup to re-read. Synchronous
  * and cheap: it runs on the GlobalRemChanged hot path. Marking a Rem that turns
  * out not to be an IncRem is harmless — the next load only looks at tagged Rems.
  */
-export function markIncRemDirty(plugin: RNPlugin, remId: RemId): void {
+export function markIncRemDirty(
+  plugin: RNPlugin,
+  remId: RemId,
+  /**
+   * FORK (2026-12-31, reproduced live): false for a change that moves the Rem's own `updatedAt`, by which the next start reads
+   * it anew all the same. The mark is needed for a value typed into a property row, a Rem of its own. For RemNote a write to
+   * local storage is an undo step: it lay on top of what had been typed, and the first Cmd+Z did nothing.
+   */
+  { stored = true }: { stored?: boolean } = {}
+): void {
   // FORK: nothing reads the dirty set while the warm start is off — skip its local-storage
   // flushes (this runs on the GlobalRemChanged hot path).
   if (!FORK_FEATURES.warmStartCache) return;
   // No stored copy to keep honest in Super Light Mode (lib/super_light.ts).
   if (isSuperLightModeKnownActive()) return;
-  pendingDirty.add(remId);
   markedSinceSnapshot.add(remId);
   markedSinceCatchUp.add(remId); // FORK (2026-12-23, R-061)
+  if (!stored) return; // FORK (2026-12-31)
+  pendingDirty.add(remId);
   if (dirtyFlushTimer) return;
-  const wait = Math.max(0, DIRTY_FLUSH_THROTTLE_MS - (Date.now() - lastDirtyFlush));
   dirtyFlushTimer = setTimeout(() => {
     dirtyFlushTimer = null;
-    lastDirtyFlush = Date.now();
     flushIncRemDirtySet(plugin).catch((err) =>
       console.error('[IncRem store] dirty-set flush failed:', err)
     );
-  }, wait);
+  }, DIRTY_FLUSH_THROTTLE_MS);
+}
+
+/**
+ * FORK (2026-12-31): whether the next start would take the stored entry as it is. A Rem that has itself changed since the copy
+ * was written (a review, a dismissal, Opt+X and its undo) is read again by its `updatedAt`, mark or not.
+ */
+async function needsMark(plugin: RNPlugin, id: RemId): Promise<boolean> {
+  if (!storedUpdatedAt) return true;
+  const rem = await plugin.rem.findOne(id).catch(() => null); // refused: marked, to be safe
+  return rem === null || (!!rem && rem.updatedAt === storedUpdatedAt.get(id));
 }
 
 /**
@@ -147,22 +171,6 @@ export function markAgainForCatchUp(ids: Iterable<RemId>): void {
   for (const id of ids) markedSinceCatchUp.add(id);
 }
 
-/**
- * FORK (2026-12-31, reproduced live): marks these at once, for a caller that writes in one undo step (../one_undo_step.ts).
- * The mark that follows any change comes up to five seconds later. After a dismissal it was a step of its own, which took
- * the first Cmd+Z, with nothing to see; it finds these here and writes nothing.
- */
-export async function markIncRemsDirtyNow(plugin: RNPlugin, remIds: (RemId | null | undefined)[]): Promise<void> {
-  if (!FORK_FEATURES.warmStartCache || isSuperLightModeKnownActive()) return;
-  for (const id of remIds) {
-    if (!id) continue;
-    pendingDirty.add(id);
-    markedSinceSnapshot.add(id);
-    markedSinceCatchUp.add(id);
-  }
-  await flushIncRemDirtySet(plugin);
-}
-
 /** Merges this realm's pending ids into the stored set (never overwrites it). */
 export async function flushIncRemDirtySet(plugin: RNPlugin): Promise<void> {
   if (pendingDirty.size === 0) return;
@@ -174,8 +182,10 @@ export async function flushIncRemDirtySet(plugin: RNPlugin): Promise<void> {
     const existing = (await plugin.storage.getLocal<RemId[]>(dirtyKey(kbId))) || [];
     // FORK (2026-12-31, reproduced live): nothing new, nothing written. For RemNote a write to local storage is an undo step.
     const known = new Set(existing);
-    if ([...flushing].every((id) => known.has(id))) return;
-    await plugin.storage.setLocal(dirtyKey(kbId), [...new Set([...existing, ...flushing])]);
+    const fresh: RemId[] = [];
+    for (const id of flushing) if (!known.has(id) && (await needsMark(plugin, id))) fresh.push(id);
+    if (fresh.length === 0) return;
+    await plugin.storage.setLocal(dirtyKey(kbId), [...existing, ...fresh]);
   } catch (err) {
     flushing.forEach((id) => pendingDirty.add(id));
     throw err;
@@ -207,6 +217,7 @@ async function clearSnapshotFromDirtySet(
   await flushIncRemDirtySet(plugin);
   const stored = (await plugin.storage.getLocal<RemId[]>(dirtyKey(kbId))) || [];
   const keep = stored.filter((id) => !snapshot.has(id) || markedSinceSnapshot.has(id));
+  if (keep.length === stored.length) return; // FORK (2026-12-31): an undo step for nothing
   await plugin.storage.setLocal(dirtyKey(kbId), keep);
 }
 
@@ -259,7 +270,8 @@ export async function loadPersistedIncRems(plugin: RNPlugin): Promise<LoadedIncR
   }
   // FORK (2026-12-23, R-041 lead a)
   const updatedAt = await plugin.storage.getLocal<Record<RemId, number>>(updatedAtKey(kbId));
-  return { meta, byRem, updatedAt: updatedAt ? new Map(Object.entries(updatedAt)) : null };
+  storedUpdatedAt = updatedAt ? new Map(Object.entries(updatedAt)) : undefined; // FORK (2026-12-31)
+  return { meta, byRem, updatedAt: storedUpdatedAt ?? null };
 }
 
 /**
@@ -289,14 +301,19 @@ export async function persistIncRemStore(
     return;
   }
 
-  if (entries) await plugin.storage.setLocal(rowsKey(kbId), entries);
-  // FORK (2026-12-23): after the entries. Cut off between the two, the next load finds values that
-  // do not match and reads those Rems again; the other way round it would trust old entries.
-  await plugin.storage.setLocal(updatedAtKey(kbId), Object.fromEntries(updatedAt));
-  const meta: IncRemStoreMeta = { version: INCREM_STORE_VERSION, kbId, builtAt, syncedAt, count };
-  await plugin.storage.setLocal(metaKey(kbId), meta);
-  // Only after the copy is written: these ids are represented in it now.
-  await clearSnapshotFromDirtySet(plugin, kbId, dirtySnapshot);
+  // FORK (2026-12-31, seen live): one step for RemNote's undo. It was four, half a minute after every start, and as many Cmd+Z
+  // did nothing. (Called by the hidden frame alone, see ../one_undo_step.ts.)
+  await asOneUndoStep(plugin, async () => {
+    if (entries) await plugin.storage.setLocal(rowsKey(kbId), entries);
+    // FORK (2026-12-23): after the entries. Cut off between the two, the next load finds values that
+    // do not match and reads those Rems again; the other way round it would trust old entries.
+    await plugin.storage.setLocal(updatedAtKey(kbId), Object.fromEntries(updatedAt));
+    storedUpdatedAt = updatedAt; // FORK (2026-12-31)
+    const meta: IncRemStoreMeta = { version: INCREM_STORE_VERSION, kbId, builtAt, syncedAt, count };
+    await plugin.storage.setLocal(metaKey(kbId), meta);
+    // Only after the copy is written: these ids are represented in it now.
+    await clearSnapshotFromDirtySet(plugin, kbId, dirtySnapshot);
+  });
 
   console.log(
     `[IncRem store] ${entries ? `persisted ${count} IncRems` : `entries unchanged (${count}), meta advanced`} ` +

@@ -53,7 +53,7 @@
 //   - reviewJobStateFor (below enqueueReviewJob) tells the queue's keyboard shortcuts that a
 //     Rem has a job waiting, running or just finished, so they do not act on it.
 
-import { RNPlugin } from '@remnote/plugin-sdk';
+import { PluginRem, RNPlugin } from '@remnote/plugin-sdk'; // FORK (2026-12-31): PluginRem
 import dayjs from 'dayjs';
 import {
   getIncrementalRemFromRem,
@@ -78,7 +78,7 @@ import { transferToDismissed } from '../dismissed';
 import { addDays } from '../calendar_days'; // FORK (2026-12-26)
 import { sayNotSaved } from '../notice'; // FORK (2026-12-28)
 import { asOneUndoStep } from '../one_undo_step'; // FORK (2026-12-30)
-import { markIncRemsDirtyNow } from './persistence'; // FORK (2026-12-31)
+import { flushIncRemDirtySet } from './persistence'; // FORK (2026-12-31)
 import { untilAnswered } from '../track'; // FORK (2026-12-28)
 import { handleCardPriorityInheritance } from '../card_priority/card_priority_inheritance';
 import { applySchedulerChoice } from '../scheduler_choice';
@@ -413,6 +413,22 @@ async function carryOut(
   const { remId } = job;
   // FORK (2026-12-28): the sidebar's list is no reason to say "could not be dismissed".
   const listNotWritten = (error: unknown) => console.warn('[ReviewJobs] dismissed; the sidebar list could not be written', remId, error);
+  // FORK (2026-12-30): a dismissal is one step for RemNote's undo. (2026-12-28) The tag is tried twice. Synced and local storage
+  // are undo steps as well: the sidebar's list took the first Cmd+Z when it came after the rest, with nothing to see. So does
+  // a mark of something typed a moment ago: that one goes first. (2026-12-31) The step is open for the writes alone.
+  const dismissInOneStep = async (rem: PluginRem, history: IncrementalRep[], withReview: boolean) => {
+    await flushIncRemDirtySet(plugin).catch(() => undefined);
+    await transferToDismissed(plugin, rem, history, undefined, undefined, (writes) =>
+      asOneUndoStep(plugin, async () => {
+        await writes();
+        await untilAnswered('taking the Incremental tag off', () => rem.removePowerup(powerupCode), { tries: 2 });
+        await (withReview
+          ? addToIncrementalHistory(plugin, remId, { dismissed: true })
+          : addDismissalToIncrementalHistory(plugin, remId)
+        ).catch(listNotWritten);
+      })
+    );
+  };
   const rem = await plugin.rem.findOne(remId);
   if (!rem) throw new Error('The Rem no longer exists.');
 
@@ -427,12 +443,7 @@ async function carryOut(
       // to the Dismissed powerup before the Incremental one takes its slots away.
       if (!(await rem.hasPowerup(powerupCode))) return {};
       const rawHistory = await readRemHistory(plugin, remId);
-      await asOneUndoStep(plugin, async () => { // FORK (2026-12-30)
-        await transferToDismissed(plugin, rem, rawHistory ?? []);
-        await rem.removePowerup(powerupCode);
-        await addDismissalToIncrementalHistory(plugin, remId).catch(listNotWritten);
-        await markIncRemsDirtyNow(plugin, [remId, rem.parent]).catch(() => undefined);
-      });
+      await dismissInOneStep(rem, rawHistory ?? [], false);
       cache.set(remId, null);
       return {};
     }
@@ -498,7 +509,7 @@ async function carryOut(
       await stampNoteAndContext(plugin, rem, manualEntry);
       const history = [...(incRem.history || []), manualEntry];
       // FORK (#1/#9): a failed write is reported, not cached as a review.
-      const saved = await updateSRSDataForRem(plugin, remId, targetDay, history, rem);
+      const saved = await updateSRSDataForRem(plugin, remId, targetDay, history, rem, { oneUndoStep: true });
       if (!saved) return notSaved(plugin, remId, manualEntry, 'The next repetition date could not be written.');
       cache.set(remId, reviewedEntry(incRem, targetDay, saved));
       return {};
@@ -528,18 +539,7 @@ async function carryOut(
       }
       // The history goes to the Dismissed powerup BEFORE the Incremental one
       // is removed, which takes its slots with it.
-      // FORK (2026-12-30): one Cmd+Z takes it all back. (2026-12-28) The tag is tried twice. For RemNote synced and local
-      // storage are undo steps as well: the sidebar's list, and the mark that this Rem (and with it its parent) has changed,
-      // took the first Cmd+Z when they came after the rest, with nothing to see.
-      await asOneUndoStep(plugin, async () => {
-        await transferToDismissed(plugin, rem, history);
-        await untilAnswered('taking the Incremental tag off', () => rem.removePowerup(powerupCode), { tries: 2 });
-        await (job.rep
-          ? addToIncrementalHistory(plugin, remId, { dismissed: true })
-          : addDismissalToIncrementalHistory(plugin, remId)
-        ).catch(listNotWritten);
-        await markIncRemsDirtyNow(plugin, [remId, rem.parent]).catch(() => undefined);
-      });
+      await dismissInOneStep(rem, history, !!job.rep);
       cache.set(remId, null);
       return {};
     }
@@ -578,7 +578,7 @@ async function carryOut(
 
       const history = [...(incRem.history || []), rescheduleEntry];
       // FORK (#1/#9): a failed write is reported, not cached as rescheduled.
-      const saved = await updateSRSDataForRem(plugin, remId, nextRepDate, history, rem);
+      const saved = await updateSRSDataForRem(plugin, remId, nextRepDate, history, rem, { oneUndoStep: true });
       if (!saved) return notSaved(plugin, remId, rescheduleEntry, 'The new date could not be written.');
       // FORK (2026-12-28): the priority and the scheduler once the date stands. Upstream writes them first, and after a
       // refused date the priority had changed all the same, while the notice said that nothing was saved.
@@ -699,7 +699,7 @@ async function carryOut(
       }
 
       // FORK (#1/#9): a failed write is reported, not cached as a review.
-      const saved = await updateSRSDataForRem(plugin, remId, nextRepDate, history, rem);
+      const saved = await updateSRSDataForRem(plugin, remId, nextRepDate, history, rem, { oneUndoStep: true });
       if (!saved) {
         // Not for 'amendLast': its entry carries the note of the hand-off as well.
         const entry = job.kind === 'new' ? history[history.length - 1] : undefined;

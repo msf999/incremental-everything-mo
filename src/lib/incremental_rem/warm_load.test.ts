@@ -152,6 +152,37 @@ describe('IncRem cache warm start', () => {
     assert.ok(w.stats.slotReads <= 100 * 5, `third reads ${w.stats.slotReads}`); // FORK: × 5, see above
   });
 
+  // FORK (2026-12-31): for RemNote every write to local storage is an undo step.
+  it('marks a Rem for the next start only when nothing else tells that it has changed', async () => {
+    const w = makeWorld(20);
+    await loadAndPersist(w.plugin);
+    const writes: string[] = [];
+    const setLocal = w.plugin.storage.setLocal;
+    w.plugin.storage.setLocal = (k: string, v: any) => (writes.push(`${k.split('::')[0]} ${v}`), setLocal(k, v));
+    markIncRemDirty(w.plugin, 'rem1', { stored: false }); // its own text, say
+    w.rems.get('rem2')!.updatedAt = 2000; // reviewed since the copy was written, and then a row of it typed into
+    markIncRemDirty(w.plugin, 'rem2');
+    markIncRemDirty(w.plugin, 'gone'); // deleted
+    await flushIncRemDirtySet(w.plugin);
+    assert.deepEqual(writes, []);
+    markIncRemDirty(w.plugin, 'rem3'); // a value typed into a property row, and nothing else
+    await flushIncRemDirtySet(w.plugin);
+    markIncRemDirty(w.plugin, 'rem3');
+    await flushIncRemDirtySet(w.plugin);
+    assert.deepEqual(writes, ['increm-store-dirty rem3'], 'once');
+  });
+
+  it('stores the copy in one undo step', async () => {
+    const w = makeWorld(20);
+    let steps = 0, inside = false;
+    const outside: string[] = [];
+    w.plugin.app = { transaction: async (code: () => Promise<unknown>) => { steps++; inside = true; await code(); inside = false; } };
+    const setLocal = w.plugin.storage.setLocal;
+    w.plugin.storage.setLocal = (k: string, v: any) => (inside || outside.push(k), setLocal(k, v));
+    await loadAndPersist(w.plugin);
+    assert.deepEqual([steps, outside], [1, []]);
+  });
+
   it('falls back to a cold load when the copy disagrees in bulk', async () => {
     const w = makeWorld(200);
     await loadAndPersist(w.plugin);

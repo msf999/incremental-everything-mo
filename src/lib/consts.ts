@@ -612,6 +612,9 @@ export type QueueStaleSkipped = { remId: string; at: number };
 // the action ends (null after it). The row runs in another frame than the shortcuts, whose
 // in-flight guard cannot see it; lib/queue_item_on_screen.ts reads this.
 export const queueRowActionKey = 'queue-row-action';
+// FORK (2026-12-31): the day a Skip to another day moved this Rem away from. One Cmd+Z takes the date back first, and the
+// change listener must not take that for a date changed by hand (register/events.ts).
+export const skippedAwayFromKey = (remId: string) => `skipped-away-from-${remId}`;
 export type QueueRowAction = { remId: string; at: number };
 // FORK (2026-12-23): the queue widget now mounted (its widgetInstanceId), so that the index frame can ask
 // RemNote where on the page it lies: lib/queue_text_selection.ts, a cursor left in the queue's view.

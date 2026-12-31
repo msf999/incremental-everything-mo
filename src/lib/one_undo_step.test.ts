@@ -1,5 +1,5 @@
 /** FORK-ONLY (2026-12-30): several writes as one step of RemNote's undo (one_undo_step.ts). Run with upstream's tests. */
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { asOneUndoStep } from './one_undo_step';
 
@@ -47,6 +47,26 @@ describe('several writes as one undo step', () => {
     assert.ok(Date.now() - from < 3000);
     await late();
     assert.equal(w.runs.length, 1);
+  });
+
+  it('close the step after ten seconds although one of them is not answered, and answer when it is (2026-12-31)', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] } as any); // Node 22's form; the types here are older
+    try {
+      let open = false, last = (_: unknown) => {};
+      const plugin = remNote(async (code) => { open = true; await code(); open = false; });
+      let answer: string | undefined;
+      void asOneUndoStep(plugin, async () => { await new Promise((r) => (last = r)); return 'done'; }).then((a) => (answer = a));
+      const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+      const after = async (ms: number) => { mock.timers.tick(ms); await settle(); return [open, answer]; };
+      await settle();
+      assert.deepEqual(await after(9900), [true, undefined]);
+      assert.deepEqual(await after(200), [false, undefined]);
+      last(undefined);
+      await settle();
+      assert.deepEqual([open, answer], [false, 'done']);
+    } finally {
+      mock.timers.reset();
+    }
   });
 
   it('do not wait for an answer that never comes after they are done', async () => {

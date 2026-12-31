@@ -21,6 +21,7 @@ import { getIESetting } from './settings';
 import { ignoreSameDayReviewsId } from './consts';
 import { addDays } from './calendar_days'; // FORK (2026-12-26)
 import { untilAnswered } from './track'; // FORK (2026-12-28)
+import { asOneUndoStep } from './one_undo_step'; // FORK (2026-12-31)
 dayjs.extend(relativeTime);
 
 function removeResponsesBeforeEarlyResponses(history: IncrementalRep[]) {
@@ -355,7 +356,9 @@ export async function updateSRSDataForRem(
   newNextRepDate: number,
   newHistory: IncrementalRep[],
   /** The rem, when the caller already holds it — saves a findOne. */
-  remInHand?: PluginRem
+  remInHand?: PluginRem,
+  /** FORK (2026-12-31): both writes as one step for RemNote's undo. For the hidden frame alone (./one_undo_step.ts). */
+  { oneUndoStep = false }: { oneUndoStep?: boolean } = {}
 ): Promise<IncrementalRep[] | null> {
   const rem = remInHand ?? (await plugin.rem.findOne(remId).catch(() => undefined));
   console.log('updating srs data for rem', remId, newNextRepDate, newHistory);
@@ -424,10 +427,15 @@ export async function updateSRSDataForRem(
   // When the second was refused, or this frame went with the queue between the two, the next date had moved
   // with no review recorded: the row said "Already reviewed", and nothing said that the review was lost. What
   // RemNote has been sent it carries out, also for a frame that is gone.
-  const [dateWrite, historyWrite] = await Promise.allSettled([
-    rem.setPowerupProperty(powerupCode, nextRepDateSlotCode, dateReference),
-    rem.setPowerupProperty(powerupCode, repHistorySlotCode, [JSON.stringify(stampedHistory)]),
-  ]);
+  // (2026-12-31, reproduced live) To RemNote's undo they are two steps, and the last one goes first. With the date written
+  // first one Cmd+Z took the review and left the date: never reviewed, and not due for months. So the date comes last, and
+  // half taken back the item is due again.
+  const both = () =>
+    Promise.allSettled([
+      rem.setPowerupProperty(powerupCode, repHistorySlotCode, [JSON.stringify(stampedHistory)]),
+      rem.setPowerupProperty(powerupCode, nextRepDateSlotCode, dateReference),
+    ]);
+  const [historyWrite, dateWrite] = await (oneUndoStep ? asOneUndoStep(plugin, both) : both());
   if (dateWrite.status === 'rejected' || historyWrite.status === 'rejected') {
     console.error('[updateSRSDataForRem] RemNote refused a write — review NOT saved', remId, dateWrite, historyWrite);
     // (2026-12-28) "Nothing" is put back as well, for a Rem's first review.

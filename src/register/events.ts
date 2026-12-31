@@ -37,6 +37,7 @@ import {
   queueHeldCandidateKey, // FORK (2026-10-11)
   queueReviewedInSessionKey, // FORK (2026-11-14)
   queueLeftAfterReviewKey, // FORK (2026-11-15)
+  skippedAwayFromKey, // FORK (2026-12-31)
   currentIncrementalRemTypeKey,
   displayWeightedShieldId,
   flashcardBarShieldModeKey,
@@ -67,7 +68,8 @@ import { flushCacheUpdatesNow, flushRatedCardsNow, updateCardPriorityCache, upda
 // sandbox (classic-script eval of `import.meta`), see the note in tracker.ts.
 import { readCardPriorityByRem } from '../lib/card_priority/shared_read';
 import { setCurrentIncrementalRem } from '../lib/incremental_rem';
-import { keepHistoryOfUntagged, transferToDismissed } from '../lib/dismissed'; // FORK (2026-12-26): the first
+import { dismissalUndone, keepHistoryOfUntagged } from '../lib/dismissed'; // FORK (2026-12-31, 2026-12-26): both
+import { getPendingReviewNote, setPendingReviewNote } from '../lib/history_notes'; // FORK (2026-12-31)
 import { IncrementalRep } from '../lib/incremental_rem/types';
 import { isPriorityReviewDocument, extractOriginalScopeFromPriorityReview } from '../lib/priority_review_document';
 import { ensureShieldCoolingScanned, runShieldCoolingScan } from '../lib/priority_review_document/shield_cooling_scan';
@@ -92,7 +94,8 @@ import { resetQueueSession, clearSeenItems, calculateDueIncRemStats, getDueIncRe
 import { registerQueueCounter, clearQueueUI } from '../lib/ui_helpers';
 import { buildComprehensiveScope, buildLightScope } from '../lib/scope_helpers';
 import { SlimIncRem } from '../lib/incremental_rem/cache';
-import { catchUpIncRemCache, dropIncRemFromCache, updateIncrementalRemCache } from '../lib/incremental_rem/cache'; // FORK (2026-12-23, R-061, R-068; 2026-12-30)
+import { catchUpIncRemCache, dropIncRemFromCache, sameEntry, updateIncrementalRemCache } from '../lib/incremental_rem/cache'; // FORK (2026-12-23, R-061, R-068; 2026-12-30; 2026-12-31)
+import { isPropertyRow } from '../lib/property_row'; // FORK (2026-12-31)
 import { isMobileApp } from '../lib/mobile_experiments'; // FORK (2026-12-23, R-061)
 import { safeRemTextToString } from '../lib/pdfUtils';
 import {
@@ -1621,11 +1624,72 @@ export function registerGlobalRemChangedListener(
         if (!rem || !(await rem.hasPowerup(powerupCode))) { // asked itself: a list RemNote cut short proves nothing
           if (rem) await keepHistoryOfUntagged(plugin, rem);
           await dropIncRemFromCache(plugin, id);
+          seenWithoutTag.delete(id);
         }
+      } else if (seenWithoutTag.has(id)) {
+        // FORK (2026-12-31): taken off and typed again while the job ran. The tag is an empty one.
+        const rem = await plugin.rem.findOne(id);
+        const now = rem && (await getIncrementalRemFromRem(plugin, rem));
+        if (now && !now.history?.length) fillInAgain(id);
+        seenWithoutTag.delete(id);
       }
       suppressedIncRemIds.delete(id);
     }
     return true;
+  };
+  /**
+   * FORK (2026-12-31): the Rems of the list that were seen without their tag. Only of these is an empty tag one put on again
+   * by hand. An Opt+X taken back passes through the same state one step before its end, and a dismissal made on another
+   * device can arrive in it (the values gone, the tag not yet): filled in then, everything stood there again, and a Rem that
+   * was finished came back.
+   */
+  const seenWithoutTag = new Set<RemId>();
+  /** The plugin's list still has what stood on it (lib/hand_tagged.ts, takeUpDismissedHistory). */
+  const fillInAgain = (id: RemId) => {
+    forgetHandTagged(id); // filled in once in this session already: a new start all the same
+    noteHandTagged(plugin, id);
+  };
+  /** The Rem's entry in the plugin's list. */
+  const listedNow = async (id: RemId) =>
+    ((await plugin.storage.getSession<IncrementalRem[]>(allIncrementalRemKey)) || []).find((entry) => entry.remId === id);
+  /**
+   * FORK (2026-12-31, reproduced live): the list says what the Rem says. An undo, a redo or a value typed into a row changes the
+   * Rem alone, and the list heard of it at its next pass, up to five minutes later. When the tag was taken off by hand in that
+   * time, what the list said was kept: a review that had been taken back, the old Rotation.
+   */
+  const bringListUpToDate = async (rem: PluginRem, seen: IncrementalRem | undefined, now: IncrementalRem) => {
+    if (isKnownIncRemId(rem._id) === undefined || !now.history?.length) return; // no list yet; an empty tag says nothing
+    const today = new Date().setHours(0, 0, 0, 0);
+    if (seen && sameEntry(seen, now, today)) return;
+    // The list first and then the Rem: whatever stands on the list by now had been written to the Rem before.
+    const listed = await listedNow(rem._id);
+    const fresh = await getIncrementalRemFromRem(plugin, rem);
+    if (!fresh?.history?.length || (listed && sameEntry(listed, fresh, today))) return;
+    await updateIncrementalRemCache(plugin, fresh);
+  };
+  /** A value typed into a property row of an Incremental Rem: marked for the next start, and on the list once the typing rests. */
+  const rowTimers = new Map<RemId, ReturnType<typeof setTimeout>>();
+  const noteRowChanged = (incRemId: RemId) => {
+    markIncRemDirty(plugin, incRemId);
+    if (superLight) return;
+    clearTimeout(rowTimers.get(incRemId));
+    rowTimers.set(incRemId, setTimeout(async () => {
+      rowTimers.delete(incRemId);
+      try {
+        if (await isOperationSuppressed(plugin)) return; // the job writes the list itself
+        const listed = await listedNow(incRemId);
+        const rem = listed && (await plugin.rem.findOne(incRemId));
+        const now = rem && (await getIncrementalRemFromRem(plugin, rem));
+        if (!now || !listed) return;
+        // Not the date: whether it was changed by hand is found out below, by what the list still says.
+        if (now.priority === listed.priority && (now.rotation ?? '') === (listed.rotation ?? '')) return;
+        await updateIncrementalRemCache(plugin, {
+          remId: incRemId, priority: now.priority, prioritySource: now.prioritySource, rotation: now.rotation,
+        });
+      } catch (e) {
+        console.warn('[GlobalRemChanged] a row was changed; the list follows at its next pass', incRemId, e);
+      }
+    }, 300));
   };
   /** A Rem that carries the tag and no history. */
   const noteTagged = async (rem: PluginRem) => {
@@ -1649,7 +1713,7 @@ export function registerGlobalRemChangedListener(
     for (const id of ids) {
       try {
         const child = await plugin.rem.findOne(id);
-        if (child?.parent && isKnownIncRemId(child.parent)) markIncRemDirty(plugin, child.parent);
+        if (child?.parent && isKnownIncRemId(child.parent) && isPropertyRow(child)) noteRowChanged(child.parent);
         // FORK (2026-12-23): or a Rem tagged by hand meanwhile (below).
         if (child && isKnownIncRemId(id) === false && (await child.hasPowerup(powerupCode))) await noteTagged(child);
       } catch {
@@ -1713,7 +1777,14 @@ export function registerGlobalRemChangedListener(
       // Above the suppression return, so batch jobs' writes are recorded too. Free:
       // a Set lookup and a Set add. Before the first load (undefined) every id is
       // marked, which is harmless — the next load only looks at tagged Rems.
-      if (isKnownIncRemId(data.remId) !== false) markIncRemDirty(plugin, data.remId);
+      // FORK (2026-12-31): not stored, the Rem's own `updatedAt` tells it (persistence.ts); a value in a row, below, is.
+      if (isKnownIncRemId(data.remId) !== false) markIncRemDirty(plugin, data.remId, { stored: false });
+
+      // FORK (2026-12-31): asked at once, a tag can be back before the wait below is over.
+      if (isKnownIncRemId(data.remId)) {
+        const own = await plugin.rem.findOne(data.remId);
+        if (own && !(await own.hasPowerup(powerupCode))) seenWithoutTag.add(data.remId);
+      }
 
       // Still exactly one session read; the value may be `true` (a short batch
       // that clears itself in a finally) or a deadline written by a long or
@@ -1736,7 +1807,8 @@ export function registerGlobalRemChangedListener(
 
       // A hand edit of an IncRem's visible Priority or Next Rep Date row changes the
       // property CHILD, leaving the IncRem's own updatedAt untouched: mark the parent.
-      if (rem.parent && isKnownIncRemId(rem.parent)) markIncRemDirty(plugin, rem.parent);
+      // FORK (2026-12-31): for such a row alone, not for every line typed under the Rem.
+      if (rem.parent && isKnownIncRemId(rem.parent) && isPropertyRow(rem)) noteRowChanged(rem.parent);
 
       // IMPORTANT: Capture history NOW, before debounce
       //
@@ -1864,23 +1936,39 @@ export function registerGlobalRemChangedListener(
           // Powerup was manually removed! Transfer to dismissed
           // FORK (2026-12-28, reproduced live): also from a Rem that has the Dismissed tag as well. Upstream left that
           // alone, and the reviews made since went with the tag. Merged there, unless the plugin itself dismissed it.
-          if (hasDismissed) await keepHistoryOfUntagged(plugin, rem, pendingHistory!);
-          else await transferToDismissed(plugin, rem, pendingHistory!);
+          // (2026-12-31) Both ways through the one function: a single undo step, whose history can still be had once taken back.
+          const entry = cachedIncRem ? ({ ...cachedIncRem, history: pendingHistory! } as IncrementalRem) : undefined;
+          await keepHistoryOfUntagged(plugin, rem, pendingHistory!, entry);
         }
+        if (!hasIncremental) seenWithoutTag.delete(data.remId); // FORK (2026-12-31): dealt with; tagged later, it is noted anew
 
         // FORK (2026-12-23, R-068, reproduced live): and it leaves the cache now, with or without a
         // history. The entry stayed until the queue reached it or RemNote restarted, so the counter
         // and the Rems Table went on counting a Rem that was no longer incremental.
         if (!superLight && !hasIncremental && isKnownIncRemId(data.remId)) {
-          await dropIncRemFromCache(plugin, data.remId);
+          // (2026-12-31) Refused, the next pass takes it off; what follows here has to be done all the same.
+          await dropIncRemFromCache(plugin, data.remId).catch((e) => console.warn('[GlobalRemChanged] still on the list', data.remId, e));
           forgetHandTagged(data.remId); // FORK (2026-12-26): tagged again, it is filled in again
         }
 
-        // FORK (2026-12-30): an undo has brought the tag back with its history: a dismissal taken back. Until the next pass
-        // over the list it was on none, so not in the queue, and its history had no copy should the tag go by hand.
-        if (!superLight && hasIncremental && hadHistoryPreCaptured && isKnownIncRemId(data.remId) === false) {
-          const back = await getIncrementalRemFromRem(plugin, rem);
-          if (back) await updateIncrementalRemCache(plugin, back);
+        // FORK (2026-12-31): the Rem as it is now, read once for all that follows.
+        const currentIncRem = hasIncremental ? await getIncrementalRemFromRem(plugin, rem) : null;
+        // FORK (2026-12-30): taken off and put on again by hand before this was noticed, the tag is an empty one, and
+        // the plugin's list still has what stood on it: filled in from there (lib/hand_tagged.ts, takeUpDismissedHistory).
+        const emptied = !superLight && !!hadHistoryPreCaptured && !!currentIncRem && !currentIncRem.history?.length;
+        if (currentIncRem && !superLight) {
+          const wasOff = seenWithoutTag.delete(data.remId); // FORK (2026-12-31): or it is an undo, or another device's
+          if (emptied && wasOff) {
+            // The Dismissed tag, when it is on as well, is what a Rem is filled in from: the later entries go there first.
+            if (hasDismissed) await keepHistoryOfUntagged(plugin, rem, pendingHistory!, cachedIncRem as IncrementalRem | undefined);
+            fillInAgain(data.remId);
+          }
+          // FORK (2026-12-30): an undo has brought the tag back with its history: a dismissal taken back. It was on no list,
+          // so not in the queue. (2026-12-31) And the note typed for that dismissal goes back into its box.
+          const back = hadHistoryPreCaptured && isKnownIncRemId(data.remId) === false;
+          await bringListUpToDate(rem, cachedIncRem as IncrementalRem | undefined, currentIncRem);
+          const note = back && !hasDismissed ? dismissalUndone(data.remId) : undefined;
+          if (note && !(await getPendingReviewNote(plugin, data.remId))) await setPendingReviewNote(plugin, data.remId, note);
         }
 
         // === MANUAL DATE RESET DETECTION ===
@@ -1889,13 +1977,6 @@ export function registerGlobalRemChangedListener(
           const oldNextRepDate = pendingNextRepDateMap.get(data.remId);
 
           if (oldNextRepDate !== undefined) {
-            // Get the CURRENT nextRepDate from the rem itself
-            const currentIncRem = await getIncrementalRemFromRem(plugin, rem);
-            // FORK (2026-12-30): taken off and put on again by hand before this was noticed, the tag is an empty one, and
-            // the plugin's list still has what stood on it: filled in from there (lib/hand_tagged.ts, takeUpDismissedHistory).
-            const emptied = !superLight && !!hadHistoryPreCaptured && !!currentIncRem && !currentIncRem.history?.length;
-            if (emptied) noteHandTagged(plugin, data.remId);
-
             const currentDay = currentIncRem
               ? dayjs(currentIncRem.nextRepDate).startOf('day').valueOf()
               : undefined;
@@ -1908,9 +1989,19 @@ export function registerGlobalRemChangedListener(
               // debounce — under load the debounce ran after the flag had
               // cleared and logged the plugin's own write as a manual reset.
               const history = currentIncRem.history || [];
-              const lastStamp = history[history.length - 1]?.nextRepMs;
+              const newest = history[history.length - 1];
+              const lastStamp = newest?.nextRepMs;
               const pluginWroteThisDate =
                 typeof lastStamp === 'number' && dayjs(lastStamp).startOf('day').valueOf() === currentDay;
+              // FORK (2026-12-31, reproduced live): taken back with Cmd+Z, and not changed by hand. An entry that the list
+              // knows has gone from the Rem; or only the date is back, on the day its newest entry had moved it from.
+              // A Skip to another day has no entry of its own: where it moved the Rem from is noted beside it.
+              const stands = new Set(history.map((entry) => entry.date));
+              const isBackOn = (day: unknown) => typeof day === 'number' && dayjs(day).startOf('day').valueOf() === currentDay;
+              const takenBack =
+                !!pendingHistory?.some((entry) => !stands.has(entry.date)) ||
+                isBackOn(newest?.scheduled) ||
+                isBackOn(await plugin.storage.getSession<number>(skippedAwayFromKey(data.remId)));
 
               // Check if this change was made by the plugin using a session flag.
               //
@@ -1937,7 +2028,7 @@ export function registerGlobalRemChangedListener(
                 await plugin.storage.setSession('plugin_updating_srs_data', false);
               }
               // Upstream's stamp check (10297b3) OR the fork's expiring flag.
-              const pluginIsUpdating = pluginWroteThisDate || pluginFlagIsLive;
+              const pluginIsUpdating = pluginWroteThisDate || pluginFlagIsLive || takenBack; // FORK (2026-12-31): the last
 
               if (!pluginIsUpdating) {
                 // Date was changed manually! Add manualDateReset event
