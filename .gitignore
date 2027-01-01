@@ -15,11 +15,15 @@ mcp.json
 .claude/settings.local.json
 
 # Local-only working notes — kept on disk, never published. CLAUDE.md is the
-# fork's guide, DEVIATIONS.md its changes to upstream with their merge rules,
-# LOG.md its dated work log and REMINDERS.md its to-do list (those three are
-# anchored to the root: their names are generic); UPSTREAM_ISSUES.md is the
-# running list of bugs found in upstream while maintaining it.
+# fork's guide; agent-notes/ has the manual (the fork's changes to upstream with
+# their merge rules, the bugs found in upstream), the log, the reminders and the
+# reviews; INBOX.md holds messages from other projects; .claude/rules is a link
+# into agent-notes/.
 CLAUDE.md
+/agent-notes/
+/INBOX.md
+/.claude/rules
+# … and their places until 2027-01-01
 /DEVIATIONS.md
 /LOG.md
 /REMINDERS.md
